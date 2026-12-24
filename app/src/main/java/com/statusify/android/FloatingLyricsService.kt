@@ -24,6 +24,8 @@ class FloatingLyricsService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private var wm: WindowManager? = null
     private var labelView: TextView? = null
+    private var bgDrawable: GradientDrawable? = null
+    private lateinit var store: SettingsStore
 
     override fun onCreate() {
         super.onCreate()
@@ -31,24 +33,24 @@ class FloatingLyricsService : Service() {
             stopSelf()
             return
         }
+        store = SettingsStore(this)
         wm = getSystemService(WINDOW_SERVICE) as WindowManager
 
         val padH = dp(16)
         val padV = dp(10)
         val bg = GradientDrawable().apply {
-            setColor(Color.argb(220, 18, 18, 24))
             cornerRadius = dp(24).toFloat()
-            setStroke(dp(1), Color.argb(120, 255, 255, 255))
         }
+        bgDrawable = bg
 
         val tv = TextView(this).apply {
             text = "Statusify Lyrics"
             setTextColor(Color.WHITE)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
             setPadding(padH, padV, padH, padV)
             background = bg
             maxLines = 2
         }
+        applyOverlayStyle(tv)
 
         val type = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
@@ -73,6 +75,7 @@ class FloatingLyricsService : Service() {
         var touchX = 0f
         var touchY = 0f
         tv.setOnTouchListener { _, event ->
+            if (store.overlayLocked) return@setOnTouchListener false
             when (event.action) {
                 MotionEvent.ACTION_DOWN -> {
                     startX = params.x; startY = params.y
@@ -94,9 +97,19 @@ class FloatingLyricsService : Service() {
 
         scope.launch {
             StatusifyService.status.collectLatest { st ->
+                applyOverlayStyle(tv)
                 tv.text = st.currentLyric.ifBlank { st.trackTitle.ifBlank { "♪" } }
             }
         }
+    }
+
+    private fun applyOverlayStyle(tv: TextView) {
+        val alphaInt = (store.overlayAlpha.coerceIn(0.25f, 1f) * 255f).toInt().coerceIn(64, 255)
+        bgDrawable?.apply {
+            setColor(Color.argb(alphaInt, 18, 18, 24))
+            setStroke(dp(1), Color.argb((alphaInt * 0.55f).toInt(), 255, 255, 255))
+        }
+        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, store.overlayTextSizeSp.coerceIn(11f, 26f))
     }
 
     override fun onDestroy() {

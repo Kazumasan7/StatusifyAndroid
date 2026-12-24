@@ -271,7 +271,9 @@ class StatusifyService : Service() {
                     lyricsSource = "", rawLrc = "", hasCoverArt = false, rateLimitedCount = 0
                 )
 
-                val fetchedCover = artClient.fetchCover(title, artist)
+                val searchTitle = TitleCleaner.cleanTitle(title)
+                val searchArtist = TitleCleaner.cleanArtist(artist)
+                val fetchedCover = artClient.fetchCover(searchTitle, searchArtist)
                 val embeddedBmp = meta?.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART)
                     ?: meta?.getBitmap(MediaMetadata.METADATA_KEY_ART)
                 currentCoverInfo = if (fetchedCover.bitmap != null) {
@@ -304,7 +306,7 @@ class StatusifyService : Service() {
                 }
 
                 currentLyrics = lrclib.fetchLyrics(
-                    trackKey = trackKey, title = title, artist = artist,
+                    trackKey = trackKey, title = searchTitle, artist = searchArtist,
                     album = album, durationSec = (durationMs / 1000L).toInt()
                 )
             }
@@ -402,16 +404,29 @@ class StatusifyService : Service() {
             val cleanAlbum = maybeCensor(album)
             val cleanLyric = maybeCensor(resolvedText)
 
-            gateway?.updatePresence(
-                PresencePayload(
-                    title = cleanTitle,
-                    details = applyTemplate(store.detailsTemplate, cleanTitle, cleanArtist, cleanAlbum, cleanLyric),
-                    state = applyTemplate(store.stateTemplate, cleanTitle, cleanArtist, cleanAlbum, cleanLyric),
-                    album = cleanAlbum, coverExternalAsset = currentCoverAsset,
-                    buttonLabel = btnLabel, buttonUrl = btnUrl,
-                    startMs = startWall, endMs = endWall
+            when (store.displayMode) {
+                "hidden" -> gateway?.clearPresence()
+                "title_only" -> gateway?.updatePresence(
+                    PresencePayload(
+                        title = cleanTitle,
+                        details = cleanTitle,
+                        state = cleanArtist.ifBlank { "Listening" },
+                        album = cleanAlbum, coverExternalAsset = currentCoverAsset,
+                        buttonLabel = btnLabel, buttonUrl = btnUrl,
+                        startMs = startWall, endMs = endWall
+                    )
                 )
-            )
+                else -> gateway?.updatePresence(
+                    PresencePayload(
+                        title = cleanTitle,
+                        details = applyTemplate(store.detailsTemplate, cleanTitle, cleanArtist, cleanAlbum, cleanLyric),
+                        state = applyTemplate(store.stateTemplate, cleanTitle, cleanArtist, cleanAlbum, cleanLyric),
+                        album = cleanAlbum, coverExternalAsset = currentCoverAsset,
+                        buttonLabel = btnLabel, buttonUrl = btnUrl,
+                        startMs = startWall, endMs = endWall
+                    )
+                )
+            }
 
             _status.value = _status.value.copy(
                 isPlaying = true, isAd = false, trackKey = trackKey, trackTitle = title,

@@ -31,19 +31,26 @@ class DiscordLoginActivity : Activity() {
             if (finished) return
             val js = """
                 (function() {
+                    var t = '';
                     try {
-                        var t = localStorage.getItem('token');
-                        if (!t) {
-                            var f = document.createElement('iframe');
+                        t = window.localStorage.getItem('token') || '';
+                    } catch (e) {
+                        t = '';
+                    }
+                    if (!t) {
+                        var f = null;
+                        try {
+                            f = document.createElement('iframe');
                             f.style.display = 'none';
                             document.body.appendChild(f);
-                            t = f.contentWindow.localStorage.getItem('token');
-                            f.remove();
+                            t = (f.contentWindow && f.contentWindow.localStorage && f.contentWindow.localStorage.getItem('token')) || '';
+                        } catch (e2) {
+                            t = '';
+                        } finally {
+                            if (f && f.parentNode) f.parentNode.removeChild(f);
                         }
-                        return t || '';
-                    } catch (e) {
-                        return '';
                     }
+                    return t || '';
                 })();
             """.trimIndent()
             webView?.evaluateJavascript(js) { raw ->
@@ -57,7 +64,7 @@ class DiscordLoginActivity : Activity() {
                 if (cleaned.length >= 30 && !cleaned.equals("null", ignoreCase = true)) {
                     completeWithToken(cleaned)
                 } else {
-                    handler.postDelayed(this, 1200L)
+                    handler.postDelayed(this, 1000L)
                 }
             }
         }
@@ -118,10 +125,18 @@ class DiscordLoginActivity : Activity() {
                     return false
                 }
 
+                override fun doUpdateVisitedHistory(view: WebView?, url: String?, isReload: Boolean) {
+                    super.doUpdateVisitedHistory(view, url, isReload)
+                    if (url != null && url.contains("/channels/")) {
+                        handler.removeCallbacks(tokenPoller)
+                        handler.postDelayed(tokenPoller, 400L)
+                    }
+                }
+
                 override fun onPageFinished(view: WebView?, url: String?) {
                     super.onPageFinished(view, url)
                     handler.removeCallbacks(tokenPoller)
-                    handler.postDelayed(tokenPoller, 800L)
+                    handler.postDelayed(tokenPoller, 600L)
                 }
             }
         }
@@ -132,7 +147,7 @@ class DiscordLoginActivity : Activity() {
 
         webView = wv
         wv.loadUrl("https://discord.com/login")
-        handler.postDelayed(tokenPoller, 1500L)
+        handler.postDelayed(tokenPoller, 1200L)
     }
 
     private fun completeWithToken(token: String) {

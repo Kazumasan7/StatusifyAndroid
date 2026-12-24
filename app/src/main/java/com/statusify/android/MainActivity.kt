@@ -289,7 +289,7 @@ private fun StatusifyApp(
         Box(modifier = Modifier.fillMaxSize().background(bgBrush).padding(padding)) {
             when (selectedTab) {
                 0 -> NowPlayingTab(
-                    live = live, accent = readableAccent, isAr = isAr,
+                    store = store, live = live, accent = readableAccent, isAr = isAr,
                     hasAccess = hasAccess, hasToken = store.discordToken.isNotBlank(),
                     onStart = startService,
                     onTogglePause = { sendAction(StatusifyService.ACTION_TOGGLE_PAUSE) },
@@ -314,7 +314,7 @@ private fun StatusifyApp(
 
 @Composable
 private fun NowPlayingTab(
-    live: LiveStatus, accent: Color, isAr: Boolean, hasAccess: Boolean, hasToken: Boolean,
+    store: SettingsStore, live: LiveStatus, accent: Color, isAr: Boolean, hasAccess: Boolean, hasToken: Boolean,
     onStart: () -> Unit, onTogglePause: () -> Unit, onStop: () -> Unit,
     onPrev: () -> Unit, onPlayPause: () -> Unit, onNext: () -> Unit,
     onSearchLyrics: () -> Unit, onOpenSettings: () -> Unit
@@ -325,7 +325,7 @@ private fun NowPlayingTab(
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-            Text("Statusify Android v4.1.1", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = Color.White)
+            Text("Statusify Android v4.2", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = Color.White)
             Surface(
                 shape = RoundedCornerShape(50),
                 color = if (live.discordState.startsWith("Connected")) accent.copy(alpha = 0.8f) else Color(0xFF282834)
@@ -417,6 +417,28 @@ private fun NowPlayingTab(
             }
         }
 
+        var displayMode by remember { mutableStateOf(store.displayMode) }
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            listOf(
+                "lyrics" to (if (isAr) "كلمات" else "Lyrics"),
+                "title_only" to (if (isAr) "العنوان فقط" else "Title Only"),
+                "hidden" to (if (isAr) "مخفي" else "Hidden")
+            ).forEach { (key, label) ->
+                val selected = displayMode == key
+                if (selected) {
+                    Button(
+                        onClick = { displayMode = key; store.displayMode = key },
+                        colors = ButtonDefaults.buttonColors(containerColor = accent),
+                        modifier = Modifier.weight(1f)
+                    ) { Text(label, color = Color.White, maxLines = 1, style = MaterialTheme.typography.labelMedium) }
+                } else {
+                    OutlinedButton(
+                        onClick = { displayMode = key; store.displayMode = key },
+                        modifier = Modifier.weight(1f)
+                    ) { Text(label, color = Color(0xFFB4B4C2), maxLines = 1, style = MaterialTheme.typography.labelMedium) }
+                }
+            }
+        }
         if (!hasAccess || !hasToken) {
             Button(onClick = onOpenSettings, colors = ButtonDefaults.buttonColors(containerColor = accent), modifier = Modifier.fillMaxWidth()) {
                 Text(
@@ -571,24 +593,59 @@ private fun LyricsTab(live: LiveStatus, accent: Color, isAr: Boolean, onSearchLy
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun HistoryTab(store: SettingsStore, accent: Color, isAr: Boolean) {
+    val ctx = LocalContext.current
     var history by remember { mutableStateOf(store.getHistory()) }
     var search by remember { mutableStateOf("") }
-    val filtered = remember(history, search) {
-        if (search.isBlank()) history
-        else history.filter { it.title.contains(search, true) || it.artist.contains(search, true) }
+    var sourceFilter by remember { mutableStateOf("All") }
+    var itemToDelete by remember { mutableStateOf<HistoryEntry?>(null) }
+    val filtered = remember(history, search, sourceFilter) {
+        history.filter { item ->
+            val matchSource = when (sourceFilter) {
+                "Spotify" -> item.source.contains("Spotify", ignoreCase = true)
+                "YT Music" -> item.source.contains("YouTube", ignoreCase = true)
+                "Other" -> !item.source.contains("Spotify", ignoreCase = true) && !item.source.contains("YouTube", ignoreCase = true)
+                else -> true
+            }
+            val matchSearch = search.isBlank() || item.title.contains(search, true) || item.artist.contains(search, true)
+            matchSource && matchSearch
+        }
     }
     val totalMin = remember(history) { history.sumOf { it.durationSec } / 60 }
-    val topArtist = remember(history) { history.groupingBy { it.artist }.eachCount().maxByOrNull { it.value }?.key ?: "-" }
+    val topArtists = remember(history) {
+        history.groupingBy { it.artist }.eachCount().entries.sortedByDescending { it.value }.take(5)
+    }
+    val topArtist = topArtists.firstOrNull()?.key ?: "-"
     val fmt = remember { SimpleDateFormat("dd MMM, HH:mm", Locale.getDefault()) }
+
+    if (itemToDelete != null) {
+        val target = itemToDelete!!
+        AlertDialog(
+            onDismissRequest = { itemToDelete = null },
+            title = { Text(if (isAr) "حذف من السجل؟" else "Delete from history?") },
+            text = { Text("${target.title} — ${target.artist}") },
+            confirmButton = {
+                TextButton(onClick = {
+                    store.deleteHistoryEntry(target.playedAtMs)
+                    history = store.getHistory()
+                    itemToDelete = null
+                    Toast.makeText(ctx, if (isAr) "تم الحذف" else "Deleted", Toast.LENGTH_SHORT).show()
+                }) { Text(if (isAr) "حذف" else "Delete", color = accent) }
+            },
+            dismissButton = {
+                TextButton(onClick = { itemToDelete = null }) { Text(if (isAr) "إلغاء" else "Cancel") }
+            }
+        )
+    }
 
     Column(modifier = Modifier.fillMaxSize().padding(horizontal = 20.dp, vertical = 14.dp)) {
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
             Text(if (isAr) "السجل والإحصائيات" else "History & Stats", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, color = Color.White)
             if (history.isNotEmpty()) {
                 TextButton(onClick = { store.clearHistory(); history = emptyList() }) {
-                    Text(if (isAr) "مسح" else "Clear", color = accent)
+                    Text(if (isAr) "مسح الكل" else "Clear", color = accent)
                 }
             }
         }
@@ -597,13 +654,45 @@ private fun HistoryTab(store: SettingsStore, accent: Color, isAr: Boolean) {
             StatCard(if (isAr) "الدقائق" else "Minutes", "$totalMin", accent, Modifier.weight(1f))
             StatCard(if (isAr) "الأكثر استماعاً" else "Top Artist", topArtist, accent, Modifier.weight(1.3f))
         }
-        Spacer(Modifier.height(10.dp))
+        if (topArtists.size >= 2) {
+            Spacer(Modifier.height(8.dp))
+            Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF1A1A22)), modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(if (isAr) "أكثر 5 فنانين استماعاً" else "Top 5 Artists", style = MaterialTheme.typography.labelSmall, color = accent, fontWeight = FontWeight.Bold)
+                    topArtists.forEachIndexed { idx, e ->
+                        Text("${idx + 1}. ${e.key} (${e.value})", style = MaterialTheme.typography.bodySmall, color = Color(0xFFE8E8F0), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+            }
+        }
+        Spacer(Modifier.height(8.dp))
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            listOf("All", "Spotify", "YT Music", "Other").forEach { f ->
+                val sel = sourceFilter == f
+                OutlinedButton(
+                    onClick = { sourceFilter = f },
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text(
+                        when {
+                            isAr && f == "All" -> "الكل"
+                            isAr && f == "Other" -> "أخرى"
+                            else -> f
+                        },
+                        color = if (sel) accent else Color(0xFFB4B4C2),
+                        style = MaterialTheme.typography.labelSmall,
+                        maxLines = 1
+                    )
+                }
+            }
+        }
+        Spacer(Modifier.height(8.dp))
         OutlinedTextField(
             value = search, onValueChange = { search = it },
-            label = { Text(if (isAr) "بحث بالسجل" else "Search history") },
+            label = { Text(if (isAr) "بحث بالسجل (اضغط مطول للحذف)" else "Search history (long-press item to delete)") },
             singleLine = true, modifier = Modifier.fillMaxWidth()
         )
-        Spacer(Modifier.height(10.dp))
+        Spacer(Modifier.height(8.dp))
         if (filtered.isEmpty()) {
             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Text(if (isAr) "تظهر الأغاني هنا بعد 15 ثانية من التشغيل." else "Songs appear here after 15 seconds of playback.", color = Color(0xFFB4B4C2))
@@ -611,7 +700,13 @@ private fun HistoryTab(store: SettingsStore, accent: Color, isAr: Boolean) {
         } else {
             LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 items(filtered) { item ->
-                    Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF1A1A22)), modifier = Modifier.fillMaxWidth()) {
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = Color(0xFF1A1A22)),
+                        modifier = Modifier.fillMaxWidth().combinedClickable(
+                            onClick = {},
+                            onLongClick = { itemToDelete = item }
+                        )
+                    ) {
                         Row(modifier = Modifier.padding(12.dp).fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(item.title, fontWeight = FontWeight.Bold, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -659,6 +754,7 @@ private fun MiniPlayerBar(live: LiveStatus, accent: Color, onOpen: () -> Unit, o
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun SettingsTab(
     store: SettingsStore, live: LiveStatus, hasAccess: Boolean, isAr: Boolean,
@@ -684,6 +780,14 @@ private fun SettingsTab(
     var stateTpl by remember { mutableStateOf(store.stateTemplate) }
     var blacklist by remember { mutableStateOf(store.blacklistRaw) }
     var overlayOn by remember { mutableStateOf(false) }
+    var overlaySize by remember { mutableStateOf(store.overlayTextSizeSp) }
+    var overlayAlpha by remember { mutableStateOf(store.overlayAlpha) }
+    var overlayLocked by remember { mutableStateOf(store.overlayLocked) }
+    var updateMsg by remember { mutableStateOf("") }
+    var updateUrl by remember { mutableStateOf("") }
+    var checkingUpdate by remember { mutableStateOf(false) }
+    val uiScope = rememberCoroutineScope()
+    var profileToDelete by remember { mutableStateOf<AppProfile?>(null) }
 
     var globalOffset by remember { mutableLongStateOf(store.offsetMs) }
     var leadMs by remember { mutableLongStateOf(store.preSendLeadMs) }
@@ -760,12 +864,32 @@ private fun SettingsTab(
         }
     }
 
+    if (profileToDelete != null) {
+        val p = profileToDelete!!
+        AlertDialog(
+            onDismissRequest = { profileToDelete = null },
+            title = { Text(if (isAr) "حذف البروفايل؟" else "Delete profile?") },
+            text = { Text("${p.name} (${p.appId})") },
+            confirmButton = {
+                TextButton(onClick = {
+                    store.deleteProfile(p.name)
+                    profiles = store.getProfiles()
+                    profileToDelete = null
+                    Toast.makeText(ctx, if (isAr) "تم حذف البروفايل" else "Profile deleted", Toast.LENGTH_SHORT).show()
+                }) { Text(if (isAr) "حذف" else "Delete", color = MaterialTheme.colorScheme.error) }
+            },
+            dismissButton = {
+                TextButton(onClick = { profileToDelete = null }) { Text(if (isAr) "إلغاء" else "Cancel") }
+            }
+        )
+    }
+
     Column(
         modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-            Text(if (isAr) "الإعدادات (v4.1.1)" else "Settings (v4.1.1)", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, color = Color.White)
+            Text(if (isAr) "الإعدادات (v4.2)" else "Settings (v4.2)", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, color = Color.White)
             OutlinedButton(onClick = onToggleLanguage) {
                 Text(if (isAr) "EN" else "العربية", color = Color.White)
             }
@@ -793,6 +917,23 @@ private fun SettingsTab(
                 overlayOn = false
             }
         }
+        if (overlayOn) {
+            Text((if (isAr) "حجم خط الفقاعة: " else "Overlay text size: ") + "${overlaySize.toInt()} sp", color = Color(0xFFE8E8F0))
+            Slider(
+                value = overlaySize,
+                onValueChange = { overlaySize = it; store.overlayTextSizeSp = it },
+                valueRange = 12f..24f
+            )
+            Text((if (isAr) "شفافية الخلفية: " else "Overlay opacity: ") + "${(overlayAlpha * 100).toInt()}%", color = Color(0xFFE8E8F0))
+            Slider(
+                value = overlayAlpha,
+                onValueChange = { overlayAlpha = it; store.overlayAlpha = it },
+                valueRange = 0.3f..1f
+            )
+            ToggleRow(if (isAr) "تثبيت مكان الفقاعة (منع السحب)" else "Lock overlay position", overlayLocked) {
+                overlayLocked = it; store.overlayLocked = it
+            }
+        }
 
         HorizontalDivider()
         Text(if (isAr) "الاتصال بديسكورد (مشفر بـ Keystore)" else "Discord Connection (Keystore Encrypted)", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = Color.White)
@@ -816,10 +957,36 @@ private fun SettingsTab(
                 }
             }) { Text(if (isAr) "حفظ" else "Save", color = Color.White) }
         }
+        Text(
+            if (isAr) "فائدة البروفايلات: حفظ أكثر من Application ID (مثلاً واحد لـ Spotify وواحد لـ YT Music) للتبديل السريع. اضغط للتطبيق أو اضغط مطوّل / × للحذف."
+            else "App Profiles let you save multiple Application IDs for quick switching. Tap to apply, long-press (or tap ×) to delete.",
+            style = MaterialTheme.typography.bodySmall, color = Color(0xFFB4B4C2)
+        )
         if (profiles.isNotEmpty()) {
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
                 profiles.forEach { p ->
-                    OutlinedButton(onClick = { appId = p.appId; store.applicationId = p.appId }) { Text(p.name, color = Color.White) }
+                    Surface(
+                        color = if (appId == p.appId) Color(0xFF720D1D) else Color(0xFF1F1F29),
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.combinedClickable(
+                            onClick = { appId = p.appId; store.applicationId = p.appId },
+                            onLongClick = { profileToDelete = p }
+                        )
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text(p.name, color = Color.White, style = MaterialTheme.typography.bodySmall)
+                            Text(
+                                "×",
+                                color = Color(0xFFFFB4B4),
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.clickable { profileToDelete = p }
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -902,6 +1069,38 @@ private fun SettingsTab(
                 onClick = { importBackupLauncher.launch(arrayOf("application/json", "*/*")) },
                 modifier = Modifier.weight(1f)
             ) { Text(if (isAr) "استعادة Backup" else "Import Backup", color = Color.White) }
+        }
+
+        HorizontalDivider()
+        Text(if (isAr) "فحص التحديثات" else "App Updates", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = Color.White)
+        OutlinedButton(
+            onClick = {
+                checkingUpdate = true
+                updateMsg = ""
+                updateUrl = ""
+                uiScope.launch {
+                    val res = UpdateChecker.check()
+                    checkingUpdate = false
+                    updateMsg = res.message
+                    updateUrl = if (res.hasUpdate) res.downloadUrl else ""
+                }
+            },
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Text(
+                if (checkingUpdate) { if (isAr) "جاري الفحص..." else "Checking..." }
+                else { if (isAr) "فحص التحديثات (GitHub)" else "Check for Updates (GitHub)" },
+                color = Color.White
+            )
+        }
+        if (updateMsg.isNotBlank()) {
+            Text(updateMsg, style = MaterialTheme.typography.bodySmall, color = Color(0xFFB4B4C2))
+        }
+        if (updateUrl.isNotBlank()) {
+            Button(
+                onClick = { ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(updateUrl))) },
+                modifier = Modifier.fillMaxWidth()
+            ) { Text(if (isAr) "تحميل التحديث الآن" else "Download Update", color = Color.White) }
         }
     }
 }

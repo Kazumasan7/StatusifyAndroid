@@ -87,6 +87,22 @@ class SettingsStore(context: Context) {
         get() = prefs.getLong("presend_lead_ms", 500L)
         set(value) = prefs.edit().putLong("presend_lead_ms", value.coerceIn(0L, 2000L)).apply()
 
+    var displayMode: String
+        get() = prefs.getString("display_mode", "lyrics").orEmpty()
+        set(value) = prefs.edit().putString("display_mode", value).apply()
+
+    var overlayTextSizeSp: Float
+        get() = prefs.getFloat("overlay_text_size_sp", 14f)
+        set(value) = prefs.edit().putFloat("overlay_text_size_sp", value.coerceIn(11f, 26f)).apply()
+
+    var overlayAlpha: Float
+        get() = prefs.getFloat("overlay_alpha", 0.86f)
+        set(value) = prefs.edit().putFloat("overlay_alpha", value.coerceIn(0.25f, 1f)).apply()
+
+    var overlayLocked: Boolean
+        get() = prefs.getBoolean("overlay_locked", false)
+        set(value) = prefs.edit().putBoolean("overlay_locked", value).apply()
+
     var blacklistRaw: String
         get() = prefs.getString("blacklist_raw", "").orEmpty()
         set(value) = prefs.edit().putString("blacklist_raw", value).apply()
@@ -133,6 +149,15 @@ class SettingsStore(context: Context) {
         prefs.edit().putString("app_profiles_json", arr.toString()).apply()
     }
 
+    fun deleteProfile(name: String) {
+        val updated = getProfiles().filterNot { it.name.equals(name, ignoreCase = true) }
+        val arr = JSONArray()
+        updated.forEach {
+            arr.put(JSONObject().put("name", it.name).put("appId", it.appId))
+        }
+        prefs.edit().putString("app_profiles_json", arr.toString()).apply()
+    }
+
     fun getHistory(): List<HistoryEntry> {
         val raw = prefs.getString("play_history_json", "[]").orEmpty()
         return runCatching {
@@ -157,6 +182,23 @@ class SettingsStore(context: Context) {
         current.add(0, entry)
         val arr = JSONArray()
         current.take(120).forEach {
+            arr.put(JSONObject().apply {
+                put("title", it.title)
+                put("artist", it.artist)
+                put("album", it.album)
+                put("source", it.source)
+                put("playedAtMs", it.playedAtMs)
+                put("durationSec", it.durationSec)
+                put("hasSyncedLyrics", it.hasSyncedLyrics)
+            })
+        }
+        prefs.edit().putString("play_history_json", arr.toString()).apply()
+    }
+
+    fun deleteHistoryEntry(playedAtMs: Long) {
+        val updated = getHistory().filterNot { it.playedAtMs == playedAtMs }
+        val arr = JSONArray()
+        updated.forEach {
             arr.put(JSONObject().apply {
                 put("title", it.title)
                 put("artist", it.artist)
