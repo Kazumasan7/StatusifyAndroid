@@ -290,8 +290,17 @@ class StatusifyService : Service() {
                     accentColorInt = currentCoverInfo.accentColorInt
                 )
 
-                if (store.enableAlbumArt && store.applicationId.isNotBlank() && !currentCoverInfo.url.isNullOrBlank()) {
-                    currentCoverAsset = gateway?.resolveExternalAsset(currentCoverInfo.url!!)
+                if (store.enableAlbumArt && store.applicationId.isNotBlank()) {
+                    var artUrl = currentCoverInfo.url
+                    if (artUrl.isNullOrBlank() && embeddedBmp != null) {
+                        artUrl = artClient.uploadEmbeddedCover(trackKey, embeddedBmp)
+                        if (!artUrl.isNullOrBlank()) {
+                            currentCoverInfo = currentCoverInfo.copy(url = artUrl)
+                        }
+                    }
+                    if (!artUrl.isNullOrBlank()) {
+                        currentCoverAsset = gateway?.resolveExternalAsset(artUrl)
+                    }
                 }
 
                 currentLyrics = lrclib.fetchLyrics(
@@ -332,11 +341,12 @@ class StatusifyService : Service() {
                 (reportedPosition == 0L || recentSkip)
 
             val effectivePlaying = isPlaying || bogusPauseAfterSkip
-            val rawPosition = if (bogusPauseAfterSkip) {
+            val unclampedPosition = if (bogusPauseAfterSkip) {
                 (lastGoodPositionMs + (nowElapsed - lastGoodPositionElapsedMs)).coerceAtLeast(0L)
             } else {
                 reportedPosition
             }
+            val rawPosition = if (durationMs > 0L) unclampedPosition.coerceIn(0L, durationMs) else unclampedPosition.coerceAtLeast(0L)
             if (effectivePlaying) {
                 lastGoodTrackKey = trackKey
                 lastGoodPositionMs = rawPosition

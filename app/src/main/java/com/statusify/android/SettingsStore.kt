@@ -173,4 +173,59 @@ class SettingsStore(context: Context) {
     fun clearHistory() {
         prefs.edit().putString("play_history_json", "[]").apply()
     }
+
+    fun exportBackupJson(): String {
+        val obj = JSONObject().apply {
+            put("version", 1)
+            put("exported_at", System.currentTimeMillis())
+            put("application_id", applicationId)
+            put("app_lang", language)
+            put("enable_spotify", enableSpotify)
+            put("enable_ytmusic", enableYoutubeMusic)
+            put("enable_all_apps", enableAllApps)
+            put("enable_album_art", enableAlbumArt)
+            put("enable_listen_button", enableListenButton)
+            put("enable_translation", enableTranslation)
+            put("hide_ads", hideAds)
+            put("hide_swear_words", hideSwearWords)
+            put("show_paused", showPausedStatus)
+            put("instrumental_text", instrumentalText)
+            put("details_template", detailsTemplate)
+            put("state_template", stateTemplate)
+            put("offset_ms", offsetMs)
+            put("presend_lead_ms", preSendLeadMs)
+            put("blacklist_raw", blacklistRaw)
+            put("song_offsets_json", prefs.getString("song_offsets_json", "{}"))
+            put("app_profiles_json", prefs.getString("app_profiles_json", "[]"))
+            put("play_history_json", prefs.getString("play_history_json", "[]"))
+        }
+        return obj.toString(2)
+    }
+
+    fun importBackupJson(raw: String): Boolean = runCatching {
+        val obj = JSONObject(raw)
+        val ed = prefs.edit()
+        if (obj.has("application_id")) ed.putString("application_id", obj.optString("application_id", ""))
+        if (obj.has("app_lang")) ed.putString("app_lang", obj.optString("app_lang", "en"))
+        if (obj.has("enable_spotify")) ed.putBoolean("enable_spotify", obj.optBoolean("enable_spotify", true))
+        if (obj.has("enable_ytmusic")) ed.putBoolean("enable_ytmusic", obj.optBoolean("enable_ytmusic", true))
+        if (obj.has("enable_all_apps")) ed.putBoolean("enable_all_apps", obj.optBoolean("enable_all_apps", true))
+        if (obj.has("enable_album_art")) ed.putBoolean("enable_album_art", obj.optBoolean("enable_album_art", true))
+        if (obj.has("enable_listen_button")) ed.putBoolean("enable_listen_button", obj.optBoolean("enable_listen_button", true))
+        if (obj.has("enable_translation")) ed.putBoolean("enable_translation", obj.optBoolean("enable_translation", false))
+        if (obj.has("hide_ads")) ed.putBoolean("hide_ads", obj.optBoolean("hide_ads", true))
+        if (obj.has("hide_swear_words")) ed.putBoolean("hide_swear_words", obj.optBoolean("hide_swear_words", false))
+        if (obj.has("show_paused")) ed.putBoolean("show_paused", obj.optBoolean("show_paused", true))
+        if (obj.has("instrumental_text")) ed.putString("instrumental_text", obj.optString("instrumental_text", "♪ Instrumental ♪"))
+        if (obj.has("details_template")) ed.putString("details_template", obj.optString("details_template", "{lyric}"))
+        if (obj.has("state_template")) ed.putString("state_template", obj.optString("state_template", "{artist}"))
+        if (obj.has("offset_ms")) ed.putLong("offset_ms", obj.optLong("offset_ms", 0L).coerceIn(-5000L, 5000L))
+        if (obj.has("presend_lead_ms")) ed.putLong("presend_lead_ms", obj.optLong("presend_lead_ms", 500L).coerceIn(0L, 2000L))
+        if (obj.has("blacklist_raw")) ed.putString("blacklist_raw", obj.optString("blacklist_raw", ""))
+        if (obj.has("song_offsets_json")) ed.putString("song_offsets_json", obj.optString("song_offsets_json", "{}"))
+        if (obj.has("app_profiles_json")) ed.putString("app_profiles_json", obj.optString("app_profiles_json", "[]"))
+        if (obj.has("play_history_json")) ed.putString("play_history_json", obj.optString("play_history_json", "[]"))
+        ed.apply()
+        true
+    }.getOrDefault(false)
 }

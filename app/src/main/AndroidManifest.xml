@@ -26,6 +26,11 @@
             </intent-filter>
         </activity>
 
+        <activity
+            android:name=".DiscordLoginActivity"
+            android:exported="false"
+            android:theme="@style/Theme.StatusifyAndroid" />
+
         <service
             android:name=".MediaListenerService"
             android:label="@string/notification_listener_label"

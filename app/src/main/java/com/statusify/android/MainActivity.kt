@@ -1,6 +1,7 @@
 package com.statusify.android
 
 import android.Manifest
+import android.app.Activity
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
@@ -8,6 +9,7 @@ import android.os.Bundle
 import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.animateColorAsState
@@ -323,7 +325,7 @@ private fun NowPlayingTab(
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-            Text("Statusify Android v4.0", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = Color.White)
+            Text("Statusify Android v4.1", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = Color.White)
             Surface(
                 shape = RoundedCornerShape(50),
                 color = if (live.discordState.startsWith("Connected")) accent.copy(alpha = 0.8f) else Color(0xFF282834)
@@ -690,12 +692,80 @@ private fun SettingsTab(
         if (live.trackKey.isNotBlank()) store.getSongOffset(live.trackKey) else 0L
     }
 
+    val discordLoginLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (result.resultCode == Activity.RESULT_OK) {
+            val captured = result.data?.getStringExtra(DiscordLoginActivity.EXTRA_TOKEN).orEmpty()
+            if (captured.isNotBlank()) {
+                token = captured
+                store.discordToken = captured
+                Toast.makeText(ctx, if (isAr) "تم تسجيل الدخول وحفظ التوكن مشفّراً!" else "Logged in & token saved securely!", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    val exportBackupLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/json")
+    ) { uri ->
+        if (uri != null) {
+            val ok = runCatching {
+                ctx.contentResolver.openOutputStream(uri)?.use { out ->
+                    out.write(store.exportBackupJson().toByteArray(Charsets.UTF_8))
+                }
+                true
+            }.getOrDefault(false)
+            Toast.makeText(
+                ctx,
+                if (ok) { if (isAr) "تم حفظ النسخة الاحتياطية بنجاح" else "Backup exported successfully" }
+                else { if (isAr) "فشل حفظ النسخة الاحتياطية" else "Failed to export backup" },
+                Toast.LENGTH_SHORT
+            ).show()
+        }
+    }
+
+    val importBackupLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            val ok = runCatching {
+                val text = ctx.contentResolver.openInputStream(uri)?.use { inp ->
+                    inp.bufferedReader(Charsets.UTF_8).readText()
+                }.orEmpty()
+                store.importBackupJson(text)
+            }.getOrDefault(false)
+            if (ok) {
+                appId = store.applicationId
+                profiles = store.getProfiles()
+                spotify = store.enableSpotify
+                ytMusic = store.enableYoutubeMusic
+                allApps = store.enableAllApps
+                enableArt = store.enableAlbumArt
+                enableBtn = store.enableListenButton
+                enableTr = store.enableTranslation
+                hideAds = store.hideAds
+                hideSwears = store.hideSwearWords
+                showPaused = store.showPausedStatus
+                instrumental = store.instrumentalText
+                detailsTpl = store.detailsTemplate
+                stateTpl = store.stateTemplate
+                blacklist = store.blacklistRaw
+                globalOffset = store.offsetMs
+                leadMs = store.preSendLeadMs
+                songOffsetTrigger++
+                Toast.makeText(ctx, if (isAr) "تمت استعادة السجل والإعدادات!" else "History & settings restored!", Toast.LENGTH_SHORT).show()
+            } else {
+                Toast.makeText(ctx, if (isAr) "ملف النسخة غير صالح" else "Invalid backup file", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
     Column(
         modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-            Text(if (isAr) "الإعدادات (v4.0)" else "Settings (v4.0)", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, color = Color.White)
+            Text(if (isAr) "الإعدادات (v4.1)" else "Settings (v4.1)", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, color = Color.White)
             OutlinedButton(onClick = onToggleLanguage) {
                 Text(if (isAr) "EN" else "العربية", color = Color.White)
             }
@@ -753,6 +823,12 @@ private fun SettingsTab(
                 }
             }
         }
+        Button(
+            onClick = { discordLoginLauncher.launch(Intent(ctx, DiscordLoginActivity::class.java)) },
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Text(if (isAr) "تسجيل دخول ديسكورد (تلقائي)" else "Login with Discord (Auto Token)", color = Color.White, fontWeight = FontWeight.Bold)
+        }
         OutlinedTextField(
             value = token, onValueChange = { token = it; store.discordToken = it },
             label = { Text("Discord Token") },
@@ -809,6 +885,24 @@ private fun SettingsTab(
         OutlinedTextField(value = stateTpl, onValueChange = { stateTpl = it; store.stateTemplate = it }, label = { Text("Line 2 template") }, singleLine = true, modifier = Modifier.fillMaxWidth())
         OutlinedTextField(value = instrumental, onValueChange = { instrumental = it; store.instrumentalText = it }, label = { Text(if (isAr) "نص الفاصل الموسيقي" else "Instrumental / fallback text") }, singleLine = true, modifier = Modifier.fillMaxWidth())
         OutlinedTextField(value = blacklist, onValueChange = { blacklist = it; store.blacklistRaw = it }, label = { Text(if (isAr) "قائمة الحظر (مفصولة بفاصلة)" else "Blacklist (comma or newline separated)") }, modifier = Modifier.fillMaxWidth())
+
+        HorizontalDivider()
+        Text(if (isAr) "النسخ الاحتياطي والاستعادة" else "Backup & Restore", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = Color.White)
+        Text(
+            if (isAr) "يحفظ السجل (History) والإعدادات بملف JSON بدون حفظ توكن ديسكورد لأمانك."
+            else "Saves History & settings to a JSON file (Discord token excluded for safety).",
+            style = MaterialTheme.typography.bodySmall, color = Color(0xFFB4B4C2)
+        )
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton(
+                onClick = { exportBackupLauncher.launch("statusify_backup.json") },
+                modifier = Modifier.weight(1f)
+            ) { Text(if (isAr) "تصدير Backup" else "Export Backup", color = Color.White) }
+            OutlinedButton(
+                onClick = { importBackupLauncher.launch(arrayOf("application/json", "*/*")) },
+                modifier = Modifier.weight(1f)
+            ) { Text(if (isAr) "استعادة Backup" else "Import Backup", color = Color.White) }
+        }
     }
 }
 

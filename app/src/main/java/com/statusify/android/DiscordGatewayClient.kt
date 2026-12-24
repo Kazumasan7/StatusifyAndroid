@@ -20,6 +20,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.util.ArrayDeque
 import java.util.concurrent.TimeUnit
+import kotlin.math.abs
 
 data class PresencePayload(
     val title: String,
@@ -53,6 +54,8 @@ class DiscordGatewayClient(
     private val sendTimestamps = ArrayDeque<Long>()
     private var lastSentFingerprint = ""
     private var lastSkippedFingerprint = ""
+    private var lastSentStartMs: Long? = null
+    private var lastSentEndMs: Long? = null
     private val externalAssetCache = mutableMapOf<String, String>()
 
     var rateLimitedCount: Int = 0
@@ -112,7 +115,17 @@ class DiscordGatewayClient(
     fun updatePresence(payload: PresencePayload) {
         if (!connected) return
         val fingerprint = "${payload.title}|${payload.details}|${payload.state}|${payload.coverExternalAsset.orEmpty()}"
-        if (fingerprint == lastSentFingerprint) return
+        val startDrifted = when {
+            payload.startMs == null && lastSentStartMs == null -> false
+            payload.startMs == null || lastSentStartMs == null -> true
+            else -> abs(payload.startMs - lastSentStartMs!!) > 3_000L
+        }
+        val endDrifted = when {
+            payload.endMs == null && lastSentEndMs == null -> false
+            payload.endMs == null || lastSentEndMs == null -> true
+            else -> abs(payload.endMs - lastSentEndMs!!) > 2_000L
+        }
+        if (fingerprint == lastSentFingerprint && !startDrifted && !endDrifted) return
 
         val now = System.currentTimeMillis()
         synchronized(sendTimestamps) {
@@ -131,6 +144,8 @@ class DiscordGatewayClient(
 
         lastSentFingerprint = fingerprint
         lastSkippedFingerprint = ""
+        lastSentStartMs = payload.startMs
+        lastSentEndMs = payload.endMs
 
         val activity = JSONObject().apply {
             put("name", payload.title.ifBlank { "Music" })
@@ -165,6 +180,8 @@ class DiscordGatewayClient(
     fun clearPresence() {
         lastSentFingerprint = ""
         lastSkippedFingerprint = ""
+        lastSentStartMs = null
+        lastSentEndMs = null
         val packet = JSONObject().put("op", 3).put(
             "d",
             JSONObject()
