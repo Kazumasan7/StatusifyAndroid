@@ -328,7 +328,7 @@ class StatusifyService : Service() {
             val recentSkip = (nowElapsed - lastSkipAttemptElapsedMs) < 5_000L
             val bogusPauseAfterSkip = !isPlaying &&
                 trackKey == lastGoodTrackKey &&
-                audioManager.isMusicActive &&
+                (getSystemService(Context.AUDIO_SERVICE) as AudioManager).isMusicActive &&
                 (reportedPosition == 0L || recentSkip)
 
             val effectivePlaying = isPlaying || bogusPauseAfterSkip
