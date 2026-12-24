@@ -121,9 +121,15 @@ class MainActivity : ComponentActivity() {
             val targetAccent = Color(live.accentColorInt)
             val accent by animateColorAsState(targetAccent, tween(650), label = "accent")
 
+            val readableAccent = Color(
+                red = (accent.red * 0.72f + 0.28f).coerceIn(0f, 1f),
+                green = (accent.green * 0.72f + 0.28f).coerceIn(0f, 1f),
+                blue = (accent.blue * 0.72f + 0.28f).coerceIn(0f, 1f),
+                alpha = 1f
+            )
             MaterialTheme(
                 colorScheme = darkColorScheme(
-                    primary = accent,
+                    primary = readableAccent,
                     secondary = accent,
                     background = Color(0xFF0A0A0D),
                     surface = Color(0xFF141419),
@@ -209,16 +215,26 @@ private fun StatusifyApp(
         )
     }
 
-    val bgBrush = Brush.verticalGradient(
-        colors = listOf(
-            accent.copy(alpha = 0.42f),
-            Color(0xFF141118),
-            Color(0xFF0A0A0D)
+    val bgBrush = if (selectedTab == 0) {
+        Brush.verticalGradient(
+            colors = listOf(
+                accent.copy(alpha = 0.30f),
+                Color(0xFF121218),
+                Color(0xFF09090C)
+            )
         )
-    )
+    } else {
+        Brush.verticalGradient(
+            colors = listOf(
+                Color(0xFF101015),
+                Color(0xFF09090C)
+            )
+        )
+    }
 
     Scaffold(
         containerColor = Color.Transparent,
+        contentColor = Color.White,
         bottomBar = {
             Column(modifier = Modifier.background(Color(0xFF0D0D11))) {
                 if (selectedTab >= 2 && live.trackTitle.isNotBlank()) {
@@ -572,7 +588,7 @@ private fun LyricsTab(
             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Text(
                     text = if (live.trackTitle.isBlank()) "Play a song to see synced lyrics"
-                    else "No synced lyrics found for this track.\nTap the search icon to search manually.",
+                    else "No synced lyrics found for this track.\nTap search icon to search manually.",
                     textAlign = TextAlign.Center,
                     color = Color(0xFFB4B4C2)
                 )
@@ -793,14 +809,14 @@ private fun SettingsTab(
             .padding(20.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Text("Settings (v3.0)", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+        Text("Settings (v3.0)", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, color = Color.White)
 
         OutlinedButton(onClick = openNotificationAccess, modifier = Modifier.fillMaxWidth()) {
-            Text(if (hasAccess) "Notification Access: Enabled" else "Grant Notification Access (Required)")
+            Text(if (hasAccess) "Notification Access: Enabled" else "Grant Notification Access (Required)", color = Color.White)
         }
 
         HorizontalDivider()
-        Text("Discord Connection", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+        Text("Discord Connection", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = Color.White)
 
         OutlinedTextField(
             value = appId,
@@ -823,7 +839,7 @@ private fun SettingsTab(
                     profiles = store.getProfiles()
                     newProfileName = ""
                 }
-            }) { Text("Save") }
+            }) { Text("Save", color = Color.White) }
         }
         if (profiles.isNotEmpty()) {
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -847,7 +863,7 @@ private fun SettingsTab(
         )
 
         HorizontalDivider()
-        Text("Timing & Sync", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+        Text("Timing & Sync", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = Color.White)
         OffsetRow("Global offset: ${globalOffset} ms",
             { globalOffset = (globalOffset - 250L).coerceAtLeast(-5000L); store.offsetMs = globalOffset },
             { globalOffset = (globalOffset + 250L).coerceAtMost(5000L); store.offsetMs = globalOffset }
@@ -864,7 +880,7 @@ private fun SettingsTab(
         }
 
         HorizontalDivider()
-        Text("Sources & Filters", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+        Text("Sources & Filters", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = Color.White)
         ToggleRow("Spotify", spotify) { spotify = it; store.enableSpotify = it }
         ToggleRow("YouTube Music", ytMusic) { ytMusic = it; store.enableYoutubeMusic = it }
         ToggleRow("Album Cover Art (needs App ID)", enableArt) { enableArt = it; store.enableAlbumArt = it }
@@ -909,10 +925,10 @@ private fun OffsetRow(label: String, onMinus: () -> Unit, onPlus: () -> Unit) {
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
-        Text(label, modifier = Modifier.weight(1f))
+        Text(label, color = Color(0xFFE8E8F0), modifier = Modifier.weight(1f))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedButton(onClick = onMinus) { Text("-") }
-            OutlinedButton(onClick = onPlus) { Text("+") }
+            OutlinedButton(onClick = onMinus) { Text("-", color = Color.White, fontWeight = FontWeight.Bold) }
+            OutlinedButton(onClick = onPlus) { Text("+", color = Color.White, fontWeight = FontWeight.Bold) }
         }
     }
 }
@@ -924,7 +940,7 @@ private fun ToggleRow(label: String, checked: Boolean, onChange: (Boolean) -> Un
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
-        Text(label, modifier = Modifier.weight(1f))
+        Text(label, color = Color(0xFFE8E8F0), modifier = Modifier.weight(1f))
         Switch(checked = checked, onCheckedChange = onChange)
     }
 }
