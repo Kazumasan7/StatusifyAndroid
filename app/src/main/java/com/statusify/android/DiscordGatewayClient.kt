@@ -8,8 +8,11 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
@@ -20,9 +23,10 @@ import java.util.concurrent.TimeUnit
 
 data class PresencePayload(
     val title: String,
-    val artist: String,
-    val lyricLine: String,
+    val details: String,
+    val state: String,
     val album: String,
+    val coverExternalAsset: String?,
     val startMs: Long?,
     val endMs: Long?
 )
@@ -35,6 +39,7 @@ class DiscordGatewayClient(
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val http = OkHttpClient.Builder()
         .readTimeout(0, TimeUnit.MILLISECONDS)
+        .connectTimeout(10, TimeUnit.SECONDS)
         .build()
 
     private var webSocket: WebSocket? = null
@@ -43,9 +48,12 @@ class DiscordGatewayClient(
     private var connected = false
     private var manuallyClosed = false
 
-    // Match Statusify's rate limit handling: max 5 presence updates per 20 seconds
+    // Sliding window rate limiter: max 5 presence updates per 20 seconds
     private val sendTimestamps = ArrayDeque<Long>()
     private var lastSentFingerprint: String = ""
+    private val externalAssetCache = mutableMapOf<String, String>()
+    var rateLimitedCount: Int = 0
+        private set
 
     fun connect() {
         manuallyClosed = false
@@ -67,9 +75,36 @@ class DiscordGatewayClient(
         onStatus("Disconnected")
     }
 
+    suspend fun resolveExternalAsset(imageUrl: String): String? = withContext(Dispatchers.IO) {
+        if (applicationId.isBlank() || imageUrl.isBlank()) return@withContext null
+        externalAssetCache[imageUrl]?.let { return@withContext it }
+
+        val json = JSONObject().put("urls", JSONArray().put(imageUrl)).toString()
+        val req = Request.Builder()
+            .url("https://discord.com/api/v9/applications/$applicationId/external-assets")
+            .header("Authorization", token)
+            .header("Content-Type", "application/json")
+            .post(json.toRequestBody("application/json".toMediaType()))
+            .build()
+
+        val asset = runCatching {
+            http.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return@use null
+                val body = resp.body?.string() ?: return@use null
+                val arr = JSONArray(body)
+                if (arr.length() == 0) return@use null
+                val path = arr.getJSONObject(0).optString("external_asset_path", "")
+                if (path.isBlank()) null else "mp:$path"
+            }
+        }.getOrNull()
+
+        if (asset != null) externalAssetCache[imageUrl] = asset
+        asset
+    }
+
     fun updatePresence(payload: PresencePayload) {
         if (!connected) return
-        val fingerprint = "${payload.title}|${payload.artist}|${payload.lyricLine}"
+        val fingerprint = "${payload.title}|${payload.details}|${payload.state}|${payload.coverExternalAsset.orEmpty()}"
         if (fingerprint == lastSentFingerprint) return
 
         val now = System.currentTimeMillis()
@@ -78,7 +113,7 @@ class DiscordGatewayClient(
                 sendTimestamps.removeFirst()
             }
             if (sendTimestamps.size >= 5) {
-                // Skip this update to avoid Gateway close code 4008 (rate limited)
+                rateLimitedCount++
                 return
             }
             sendTimestamps.addLast(now)
@@ -89,8 +124,8 @@ class DiscordGatewayClient(
         val activity = JSONObject().apply {
             put("name", payload.title.ifBlank { "Music" })
             put("type", 2) // Listening
-            put("details", payload.lyricLine.ifBlank { payload.title }.take(128))
-            put("state", payload.artist.ifBlank { "Unknown Artist" }.take(128))
+            put("details", payload.details.ifBlank { payload.title }.take(128))
+            put("state", payload.state.ifBlank { "Listening" }.take(128))
             if (applicationId.isNotBlank()) {
                 put("application_id", applicationId)
             }
@@ -100,11 +135,12 @@ class DiscordGatewayClient(
                     put("end", payload.endMs)
                 })
             }
-            if (payload.album.isNotBlank()) {
-                put("assets", JSONObject().apply {
-                    put("large_text", payload.album.take(128))
-                })
+            val assets = JSONObject()
+            if (payload.album.isNotBlank()) assets.put("large_text", payload.album.take(128))
+            if (!payload.coverExternalAsset.isNullOrBlank()) {
+                assets.put("large_image", payload.coverExternalAsset)
             }
+            if (assets.length() > 0) put("assets", assets)
         }
 
         val packet = JSONObject().apply {
@@ -113,7 +149,7 @@ class DiscordGatewayClient(
                 put("since", JSONObject.NULL)
                 put("activities", JSONArray().put(activity))
                 put("status", "online")
-                put("afk", true) // Keep mobile push notifications active
+                put("afk", true)
             })
         }
         webSocket?.send(packet.toString())
@@ -176,18 +212,18 @@ class DiscordGatewayClient(
                 val json = JSONObject(text)
                 if (!json.isNull("s")) sequence = json.getInt("s")
                 when (json.optInt("op")) {
-                    10 -> { // Hello
+                    10 -> {
                         val interval = json.getJSONObject("d").getLong("heartbeat_interval")
                         startHeartbeat(interval)
                         identify()
                     }
-                    0 -> { // Dispatch
+                    0 -> {
                         if (json.optString("t") == "READY") {
                             connected = true
                             onStatus("Connected to Discord")
                         }
                     }
-                    9 -> { // Invalid Session
+                    9 -> {
                         connected = false
                         onStatus("Invalid Discord session (check token)")
                     }

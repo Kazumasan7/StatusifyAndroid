@@ -5,11 +5,6 @@ import android.content.Context
 import android.provider.Settings
 import android.service.notification.NotificationListenerService
 
-/**
- * Android requires an enabled NotificationListenerService component
- * in order for MediaSessionManager.getActiveSessions(...) to return
- * active media controllers for Spotify and YouTube Music.
- */
 class MediaListenerService : NotificationListenerService() {
     companion object {
         fun componentName(context: Context): ComponentName =
