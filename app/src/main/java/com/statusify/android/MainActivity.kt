@@ -325,7 +325,7 @@ private fun NowPlayingTab(
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-            Text("Statusify Android v4.1", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = Color.White)
+            Text("Statusify Android v4.1.1", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = Color.White)
             Surface(
                 shape = RoundedCornerShape(50),
                 color = if (live.discordState.startsWith("Connected")) accent.copy(alpha = 0.8f) else Color(0xFF282834)
@@ -765,7 +765,7 @@ private fun SettingsTab(
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-            Text(if (isAr) "الإعدادات (v4.1)" else "Settings (v4.1)", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, color = Color.White)
+            Text(if (isAr) "الإعدادات (v4.1.1)" else "Settings (v4.1.1)", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, color = Color.White)
             OutlinedButton(onClick = onToggleLanguage) {
                 Text(if (isAr) "EN" else "العربية", color = Color.White)
             }
