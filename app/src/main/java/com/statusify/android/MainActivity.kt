@@ -572,8 +572,7 @@ private fun LyricsTab(
             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Text(
                     text = if (live.trackTitle.isBlank()) "Play a song to see synced lyrics"
-                    else "No synced lyrics found for this track.
-Tap 🔍 to search manually.",
+                    else "No synced lyrics found for this track.\nTap the search icon to search manually.",
                     textAlign = TextAlign.Center,
                     color = Color(0xFFB4B4C2)
                 )
