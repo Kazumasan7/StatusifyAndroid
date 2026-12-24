@@ -27,6 +27,8 @@ data class PresencePayload(
     val state: String,
     val album: String,
     val coverExternalAsset: String?,
+    val buttonLabel: String?,
+    val buttonUrl: String?,
     val startMs: Long?,
     val endMs: Long?
 )
@@ -48,10 +50,9 @@ class DiscordGatewayClient(
     private var connected = false
     private var manuallyClosed = false
 
-    // Max 5 presence updates per 20 seconds
     private val sendTimestamps = ArrayDeque<Long>()
-    private var lastSentFingerprint: String = ""
-    private var lastSkippedFingerprint: String = ""
+    private var lastSentFingerprint = ""
+    private var lastSkippedFingerprint = ""
     private val externalAssetCache = mutableMapOf<String, String>()
 
     var rateLimitedCount: Int = 0
@@ -119,7 +120,6 @@ class DiscordGatewayClient(
                 sendTimestamps.removeFirst()
             }
             if (sendTimestamps.size >= 5) {
-                // Count ONCE per distinct waiting lyric line (never every 200ms tick!)
                 if (fingerprint != lastSkippedFingerprint) {
                     rateLimitedCount++
                     lastSkippedFingerprint = fingerprint
@@ -139,65 +139,65 @@ class DiscordGatewayClient(
             put("state", payload.state.ifBlank { "Listening" }.take(128))
             if (applicationId.isNotBlank()) put("application_id", applicationId)
             if (payload.startMs != null && payload.endMs != null && payload.endMs > payload.startMs) {
-                put("timestamps", JSONObject().apply {
-                    put("start", payload.startMs)
-                    put("end", payload.endMs)
-                })
+                put("timestamps", JSONObject().put("start", payload.startMs).put("end", payload.endMs))
             }
             val assets = JSONObject()
             if (payload.album.isNotBlank()) assets.put("large_text", payload.album.take(128))
-            if (!payload.coverExternalAsset.isNullOrBlank()) {
-                assets.put("large_image", payload.coverExternalAsset)
-            }
+            if (!payload.coverExternalAsset.isNullOrBlank()) assets.put("large_image", payload.coverExternalAsset)
             if (assets.length() > 0) put("assets", assets)
+            if (applicationId.isNotBlank() && !payload.buttonLabel.isNullOrBlank() && !payload.buttonUrl.isNullOrBlank()) {
+                put("buttons", JSONArray().put(payload.buttonLabel.take(32)))
+                put("metadata", JSONObject().put("button_urls", JSONArray().put(payload.buttonUrl)))
+            }
         }
 
-        val packet = JSONObject().apply {
-            put("op", 3)
-            put("d", JSONObject().apply {
-                put("since", JSONObject.NULL)
-                put("activities", JSONArray().put(activity))
-                put("status", "online")
-                put("afk", true)
-            })
-        }
+        val packet = JSONObject().put("op", 3).put(
+            "d",
+            JSONObject()
+                .put("since", JSONObject.NULL)
+                .put("activities", JSONArray().put(activity))
+                .put("status", "online")
+                .put("afk", true)
+        )
         webSocket?.send(packet.toString())
     }
 
     fun clearPresence() {
         lastSentFingerprint = ""
         lastSkippedFingerprint = ""
-        val packet = JSONObject().apply {
-            put("op", 3)
-            put("d", JSONObject().apply {
-                put("since", JSONObject.NULL)
-                put("activities", JSONArray())
-                put("status", "online")
-                put("afk", true)
-            })
-        }
+        val packet = JSONObject().put("op", 3).put(
+            "d",
+            JSONObject()
+                .put("since", JSONObject.NULL)
+                .put("activities", JSONArray())
+                .put("status", "online")
+                .put("afk", true)
+        )
         webSocket?.send(packet.toString())
     }
 
     private fun identify() {
-        val identify = JSONObject().apply {
-            put("op", 2)
-            put("d", JSONObject().apply {
-                put("token", token)
-                put("capabilities", 65)
-                put("properties", JSONObject().apply {
-                    put("os", "Android")
-                    put("browser", "Discord Android")
-                    put("device", Build.MODEL ?: "Android")
-                })
-                put("presence", JSONObject().apply {
-                    put("status", "online")
-                    put("since", 0)
-                    put("activities", JSONArray())
-                    put("afk", true)
-                })
-            })
-        }
+        val identify = JSONObject().put("op", 2).put(
+            "d",
+            JSONObject()
+                .put("token", token)
+                .put("capabilities", 65)
+                .put(
+                    "properties",
+                    JSONObject()
+                        .put("os", "Android")
+                        .put("browser", "Discord Android")
+                        .put("device", Build.MODEL ?: "Android")
+                )
+                .put(
+                    "presence",
+                    JSONObject()
+                        .put("status", "online")
+                        .put("since", 0)
+                        .put("activities", JSONArray())
+                        .put("afk", true)
+                )
+        )
         webSocket?.send(identify.toString())
     }
 
@@ -241,10 +241,7 @@ class DiscordGatewayClient(
             heartbeatJob?.cancel()
             if (!manuallyClosed) {
                 onStatus("Disconnected ($code), reconnecting...")
-                scope.launch {
-                    delay(5_000L)
-                    if (!manuallyClosed) connect()
-                }
+                scope.launch { delay(5_000L); if (!manuallyClosed) connect() }
             }
         }
 
@@ -253,10 +250,7 @@ class DiscordGatewayClient(
             heartbeatJob?.cancel()
             if (!manuallyClosed) {
                 onStatus("Connection error: ${t.message ?: "unknown"}")
-                scope.launch {
-                    delay(8_000L)
-                    if (!manuallyClosed) connect()
-                }
+                scope.launch { delay(8_000L); if (!manuallyClosed) connect() }
             }
         }
     }

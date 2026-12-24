@@ -16,7 +16,8 @@ data class LyricLine(val timeMs: Long, val text: String)
 
 data class LyricsResult(
     val synced: List<LyricLine>,
-    val instrumental: Boolean,
+    val plainLines: List<String> = emptyList(),
+    val instrumental: Boolean = false,
     val sourceLabel: String = "",
     val rawLrc: String = ""
 )
@@ -55,8 +56,10 @@ class LrclibClient(
         return runCatching {
             val obj = JSONObject(f.readText(Charsets.UTF_8))
             val raw = obj.optString("syncedLyrics", "")
+            val plain = obj.optString("plainLyrics", "")
             LyricsResult(
                 synced = parseLrc(raw),
+                plainLines = plain.lines().map { it.trim() }.filter { it.isNotEmpty() },
                 instrumental = obj.optBoolean("instrumental", false),
                 sourceLabel = obj.optString("sourceLabel", "cached"),
                 rawLrc = raw
@@ -64,13 +67,14 @@ class LrclibClient(
         }.getOrNull()
     }
 
-    private fun writeDisk(key: String, rawSynced: String, instrumental: Boolean, label: String) {
+    private fun writeDisk(key: String, rawSynced: String, plainLyrics: String, instrumental: Boolean, label: String) {
         val dir = cacheDir() ?: return
         runCatching {
             val f = File(dir, "${hashKey(key)}.json")
             f.writeText(
                 JSONObject()
                     .put("syncedLyrics", rawSynced)
+                    .put("plainLyrics", plainLyrics)
                     .put("instrumental", instrumental)
                     .put("sourceLabel", label)
                     .toString(),
@@ -80,7 +84,7 @@ class LrclibClient(
     }
 
     fun pinLyrics(trackKey: String, candidate: LyricsSearchCandidate) {
-        writeDisk("pin|$trackKey", candidate.syncedLyrics, candidate.instrumental, "pinned")
+        writeDisk("pin|$trackKey", candidate.syncedLyrics, "", candidate.instrumental, "pinned")
         memCache["pin|$trackKey"] = LyricsResult(
             synced = parseLrc(candidate.syncedLyrics),
             instrumental = candidate.instrumental,
@@ -118,20 +122,51 @@ class LrclibClient(
         val chosen = requestGet(cleanTitle, artist, album, durationSec)
             ?: requestSearchRaw(cleanTitle, artist)
 
-        val result = if (chosen != null) {
+        if (chosen != null) {
             val isInstrumental = chosen.optBoolean("instrumental", false)
             val syncedRaw = chosen.optString("syncedLyrics", "")
+            val plainRaw = chosen.optString("plainLyrics", "")
             val parsed = parseLrc(syncedRaw)
+            val plainList = plainRaw.lines().map { it.trim() }.filter { it.isNotEmpty() }
             if (parsed.isNotEmpty() || isInstrumental) {
-                writeDisk(key, syncedRaw, isInstrumental, "lrclib")
+                writeDisk(key, syncedRaw, plainRaw, isInstrumental, "lrclib")
+                val res = LyricsResult(parsed, plainList, isInstrumental, "lrclib", syncedRaw)
+                memCache[key] = res
+                return@withContext res
             }
-            LyricsResult(parsed, isInstrumental, "lrclib", syncedRaw)
-        } else {
-            LyricsResult(emptyList(), false, "none", "")
+            if (plainList.isNotEmpty()) {
+                writeDisk(key, "", plainRaw, false, "plain")
+                val res = LyricsResult(emptyList(), plainList, false, "plain", "")
+                memCache[key] = res
+                return@withContext res
+            }
         }
 
-        memCache[key] = result
-        result
+        // Fallback: lyrics.ovh API for plain lyrics
+        val ovhPlain = requestLyricsOvh(cleanTitle, artist)
+        if (!ovhPlain.isNullOrBlank()) {
+            val plainList = ovhPlain.lines().map { it.trim() }.filter { it.isNotEmpty() }
+            writeDisk(key, "", ovhPlain, false, "lyrics.ovh")
+            val res = LyricsResult(emptyList(), plainList, false, "lyrics.ovh", "")
+            memCache[key] = res
+            return@withContext res
+        }
+
+        val empty = LyricsResult(emptyList(), emptyList(), false, "none", "")
+        memCache[key] = empty
+        empty
+    }
+
+    private fun requestLyricsOvh(title: String, artist: String): String? {
+        if (title.isBlank() || artist.isBlank()) return null
+        val url = "https://api.lyrics.ovh/v1/${encPath(artist)}/${encPath(title)}"
+        val req = Request.Builder().url(url).header("User-Agent", "StatusifyAndroid/4.0").build()
+        return runCatching {
+            http.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return@use null
+                JSONObject(resp.body?.string() ?: return@use null).optString("lyrics", "").takeIf { it.isNotBlank() }
+            }
+        }.getOrNull()
     }
 
     suspend fun searchCandidates(query: String): List<LyricsSearchCandidate> = withContext(Dispatchers.IO) {
@@ -139,7 +174,7 @@ class LrclibClient(
         if (q.isBlank()) return@withContext emptyList()
         val request = Request.Builder()
             .url("https://lrclib.net/api/search?q=$q")
-            .header("User-Agent", "StatusifyAndroid/3.0")
+            .header("User-Agent", "StatusifyAndroid/4.0")
             .build()
 
         runCatching {
@@ -174,7 +209,7 @@ class LrclibClient(
         }
         val req = Request.Builder()
             .url("https://lrclib.net/api/get?$params")
-            .header("User-Agent", "StatusifyAndroid/3.0")
+            .header("User-Agent", "StatusifyAndroid/4.0")
             .build()
         return runCatching {
             http.newCall(req).execute().use { resp ->
@@ -188,7 +223,7 @@ class LrclibClient(
         val q = enc("$artist $title")
         val req = Request.Builder()
             .url("https://lrclib.net/api/search?q=$q")
-            .header("User-Agent", "StatusifyAndroid/3.0")
+            .header("User-Agent", "StatusifyAndroid/4.0")
             .build()
         return runCatching {
             http.newCall(req).execute().use { resp ->
@@ -228,4 +263,5 @@ class LrclibClient(
         .trim()
 
     private fun enc(value: String): String = URLEncoder.encode(value, "UTF-8")
+    private fun encPath(value: String): String = URLEncoder.encode(value, "UTF-8").replace("+", "%20")
 }

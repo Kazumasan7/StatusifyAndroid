@@ -20,20 +20,44 @@ class SettingsStore(context: Context) {
     private val prefs = context.getSharedPreferences("statusify_prefs", Context.MODE_PRIVATE)
 
     var discordToken: String
-        get() = prefs.getString("discord_token", "").orEmpty()
-        set(value) = prefs.edit().putString("discord_token", value.trim()).apply()
+        get() = SecureTokenStore.loadToken(prefs)
+        set(value) = SecureTokenStore.saveToken(prefs, value)
 
     var applicationId: String
         get() = prefs.getString("application_id", "").orEmpty()
         set(value) = prefs.edit().putString("application_id", value.trim()).apply()
 
+    var language: String
+        get() = prefs.getString("app_lang", "en").orEmpty()
+        set(value) = prefs.edit().putString("app_lang", value).apply()
+
     var enableSpotify: Boolean
         get() = prefs.getBoolean("enable_spotify", true)
         set(value) = prefs.edit().putBoolean("enable_spotify", value).apply()
 
+    var enableAllApps: Boolean
+        get() = prefs.getBoolean("enable_all_apps", true)
+        set(value) = prefs.edit().putBoolean("enable_all_apps", value).apply()
+
     var enableYoutubeMusic: Boolean
         get() = prefs.getBoolean("enable_ytmusic", true)
         set(value) = prefs.edit().putBoolean("enable_ytmusic", value).apply()
+
+    var enableAlbumArt: Boolean
+        get() = prefs.getBoolean("enable_album_art", true)
+        set(value) = prefs.edit().putBoolean("enable_album_art", value).apply()
+
+    var enableListenButton: Boolean
+        get() = prefs.getBoolean("enable_listen_button", true)
+        set(value) = prefs.edit().putBoolean("enable_listen_button", value).apply()
+
+    var enableTranslation: Boolean
+        get() = prefs.getBoolean("enable_translation", false)
+        set(value) = prefs.edit().putBoolean("enable_translation", value).apply()
+
+    var hideAds: Boolean
+        get() = prefs.getBoolean("hide_ads", true)
+        set(value) = prefs.edit().putBoolean("hide_ads", value).apply()
 
     var hideSwearWords: Boolean
         get() = prefs.getBoolean("hide_swear_words", false)
@@ -42,14 +66,6 @@ class SettingsStore(context: Context) {
     var showPausedStatus: Boolean
         get() = prefs.getBoolean("show_paused", true)
         set(value) = prefs.edit().putBoolean("show_paused", value).apply()
-
-    var enableAlbumArt: Boolean
-        get() = prefs.getBoolean("enable_album_art", true)
-        set(value) = prefs.edit().putBoolean("enable_album_art", value).apply()
-
-    var hideAds: Boolean
-        get() = prefs.getBoolean("hide_ads", true)
-        set(value) = prefs.edit().putBoolean("hide_ads", value).apply()
 
     var instrumentalText: String
         get() = prefs.getString("instrumental_text", "♪ Instrumental ♪").orEmpty()
@@ -139,9 +155,8 @@ class SettingsStore(context: Context) {
     fun recordHistory(entry: HistoryEntry) {
         val current = getHistory().toMutableList()
         current.add(0, entry)
-        val trimmed = current.take(120)
         val arr = JSONArray()
-        trimmed.forEach {
+        current.take(120).forEach {
             arr.put(JSONObject().apply {
                 put("title", it.title)
                 put("artist", it.artist)

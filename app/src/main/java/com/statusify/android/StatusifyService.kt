@@ -9,6 +9,8 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Color
+import android.media.AudioManager
+import android.widget.Toast
 import android.media.MediaMetadata
 import android.media.session.MediaController
 import android.media.session.MediaSessionManager
@@ -27,6 +29,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import java.net.URLEncoder
 
 data class LiveStatus(
     val running: Boolean = false,
@@ -39,7 +42,9 @@ data class LiveStatus(
     val trackArtist: String = "",
     val trackAlbum: String = "",
     val currentLyric: String = "",
+    val translatedLyric: String = "",
     val lyricLines: List<LyricLine> = emptyList(),
+    val plainLines: List<String> = emptyList(),
     val activeLyricIndex: Int = -1,
     val positionMs: Long = 0L,
     val durationMs: Long = 0L,
@@ -66,14 +71,19 @@ class StatusifyService : Service() {
         private val _status = MutableStateFlow(LiveStatus())
         val status: StateFlow<LiveStatus> = _status
 
-        val SPOTIFY_PACKAGES = setOf("com.spotify.music", "com.spotify.lite")
-        val YTMUSIC_PACKAGES = setOf("com.google.android.apps.youtube.music")
+        val SPOTIFY_KEYWORDS = listOf("spotify")
+        val YTMUSIC_KEYWORDS = listOf("youtube.music", "ytmusic", "morphe", "rvx.android.apps.youtube.music", "revanced.android.apps.youtube.music")
+        val KNOWN_MUSIC_KEYWORDS = listOf(
+            "soundcloud", "apple.android.music", "anghami", "deezer",
+            "tidal", "sec.android.app.music", "poweramp", "vlc", "aimp", "musicolet", "larkplayer"
+        )
     }
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private lateinit var store: SettingsStore
     private lateinit var lrclib: LrclibClient
     private lateinit var artClient: AlbumArtClient
+    private lateinit var translator: TranslationClient
     private var gateway: DiscordGatewayClient? = null
     private var loopJob: Job? = null
 
@@ -81,26 +91,31 @@ class StatusifyService : Service() {
     private var currentTrackKey = ""
     private var currentTrackStartedAtMs = 0L
     private var recordedHistoryForTrack = false
-    private var currentLyrics = LyricsResult(emptyList(), false)
+    private var currentLyrics = LyricsResult(emptyList())
     private var currentCoverInfo = CoverInfo(null, null, Color.rgb(168, 28, 48))
     private var currentCoverAsset: String? = null
     private var lastNotificationText = ""
+    private var lastTranslatedSrc = ""
+    private var lastTranslatedOut = ""
+    private var lastGoodTrackKey = ""
+    private var lastGoodPositionMs = 0L
+    private var lastGoodPositionElapsedMs = 0L
+    private var lastSkipAttemptElapsedMs = 0L
 
     override fun onCreate() {
         super.onCreate()
         store = SettingsStore(this)
         lrclib = LrclibClient(applicationContext)
         artClient = AlbumArtClient()
+        translator = TranslationClient()
         createNotificationChannel()
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val msm = getSystemService(Context.MEDIA_SESSION_SERVICE) as MediaSessionManager
+        val audioManager = getSystemService(Context.AUDIO_SERVICE) as AudioManager
         when (intent?.action) {
-            ACTION_STOP -> {
-                stopSelf()
-                return START_NOT_STICKY
-            }
+            ACTION_STOP -> { stopSelf(); return START_NOT_STICKY }
             ACTION_TOGGLE_PAUSE -> {
                 syncPaused = !syncPaused
                 if (syncPaused) gateway?.clearPresence()
@@ -108,25 +123,29 @@ class StatusifyService : Service() {
                 updateNotification(if (syncPaused) "Sync paused" else "Sync resumed")
                 return START_STICKY
             }
-            ACTION_RELOAD_LYRICS -> {
-                currentTrackKey = ""
-                return START_STICKY
-            }
+            ACTION_RELOAD_LYRICS -> { currentTrackKey = ""; return START_STICKY }
             ACTION_MEDIA_PREV -> {
+                lastSkipAttemptElapsedMs = SystemClock.elapsedRealtime()
                 findActiveMusicController(msm)?.transportControls?.skipToPrevious()
                 return START_STICKY
             }
             ACTION_MEDIA_NEXT -> {
-                findActiveMusicController(msm)?.transportControls?.skipToNext()
+                val ctrl = findActiveMusicController(msm)
+                val actions = ctrl?.playbackState?.actions ?: 0L
+                val canSkip = actions == 0L || (actions and PlaybackState.ACTION_SKIP_TO_NEXT) != 0L
+                if (!canSkip) {
+                    val msg = if (store.language == "ar") "انتهى حد التخطي في سبوتيفاي المجاني" else "Spotify skip limit reached"
+                    Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
+                } else {
+                    lastSkipAttemptElapsedMs = SystemClock.elapsedRealtime()
+                    ctrl?.transportControls?.skipToNext()
+                }
                 return START_STICKY
             }
             ACTION_MEDIA_PLAY_PAUSE -> {
                 val ctrl = findActiveMusicController(msm)
-                if (ctrl?.playbackState?.state == PlaybackState.STATE_PLAYING) {
-                    ctrl.transportControls.pause()
-                } else {
-                    ctrl?.transportControls?.play()
-                }
+                if (ctrl?.playbackState?.state == PlaybackState.STATE_PLAYING) ctrl.transportControls.pause()
+                else ctrl?.transportControls?.play()
                 return START_STICKY
             }
         }
@@ -176,10 +195,7 @@ class StatusifyService : Service() {
         val msm = getSystemService(Context.MEDIA_SESSION_SERVICE) as MediaSessionManager
 
         while (scope.isActive) {
-            if (syncPaused) {
-                delay(500L)
-                continue
-            }
+            if (syncPaused) { delay(500L); continue }
 
             val controller = findActiveMusicController(msm)
             if (controller == null) {
@@ -189,22 +205,11 @@ class StatusifyService : Service() {
                     gateway?.clearPresence()
                 }
                 _status.value = _status.value.copy(
-                    isPlaying = false,
-                    isAd = false,
-                    trackKey = "",
-                    trackTitle = "",
-                    trackArtist = "",
-                    trackAlbum = "",
-                    currentLyric = "",
-                    lyricLines = emptyList(),
-                    activeLyricIndex = -1,
-                    positionMs = 0L,
-                    durationMs = 0L,
-                    sourceApp = "",
-                    lyricsSource = "",
-                    rawLrc = "",
-                    hasCoverArt = false,
-                    rateLimitedCount = 0
+                    isPlaying = false, isAd = false, trackKey = "", trackTitle = "",
+                    trackArtist = "", trackAlbum = "", currentLyric = "", translatedLyric = "",
+                    lyricLines = emptyList(), plainLines = emptyList(), activeLyricIndex = -1,
+                    positionMs = 0L, durationMs = 0L, sourceApp = "", lyricsSource = "",
+                    rawLrc = "", hasCoverArt = false, rateLimitedCount = 0
                 )
                 delay(800L)
                 continue
@@ -218,12 +223,8 @@ class StatusifyService : Service() {
             val durationMs = meta?.getLong(MediaMetadata.METADATA_KEY_DURATION) ?: 0L
             val isPlaying = pb?.state == PlaybackState.STATE_PLAYING
 
-            if (title.isBlank()) {
-                delay(500L)
-                continue
-            }
+            if (title.isBlank()) { delay(500L); continue }
 
-            // Auto-hide ads (Arabic & English)
             if (store.hideAds && isAdTrack(title, artist)) {
                 if (currentTrackKey != "__AD__") {
                     currentTrackKey = "__AD__"
@@ -231,13 +232,10 @@ class StatusifyService : Service() {
                     gateway?.resetRateLimitCounter()
                 }
                 _status.value = _status.value.copy(
-                    isPlaying = isPlaying,
-                    isAd = true,
-                    trackTitle = "Ad playing (hidden)",
+                    isPlaying = isPlaying, isAd = true, trackTitle = "Ad playing (hidden)",
                     trackArtist = sourceLabel(controller.packageName),
-                    currentLyric = "Hidden on Discord",
-                    lyricLines = emptyList(),
-                    activeLyricIndex = -1,
+                    currentLyric = "Hidden on Discord", translatedLyric = "",
+                    lyricLines = emptyList(), plainLines = emptyList(), activeLyricIndex = -1,
                     rateLimitedCount = 0
                 )
                 delay(800L)
@@ -247,12 +245,8 @@ class StatusifyService : Service() {
             if (isBlacklisted(title, artist)) {
                 gateway?.clearPresence()
                 _status.value = _status.value.copy(
-                    isPlaying = isPlaying,
-                    isAd = false,
-                    trackTitle = title,
-                    trackArtist = artist,
-                    currentLyric = "Blocked by blacklist",
-                    sourceApp = sourceLabel(controller.packageName)
+                    isPlaying = isPlaying, isAd = false, trackTitle = title, trackArtist = artist,
+                    currentLyric = "Blocked by blacklist", sourceApp = sourceLabel(controller.packageName)
                 )
                 delay(1_000L)
                 continue
@@ -263,29 +257,34 @@ class StatusifyService : Service() {
                 currentTrackKey = trackKey
                 currentTrackStartedAtMs = SystemClock.elapsedRealtime()
                 recordedHistoryForTrack = false
-                currentLyrics = LyricsResult(emptyList(), false)
+                currentLyrics = LyricsResult(emptyList())
                 currentCoverAsset = null
+                lastTranslatedSrc = ""
+                lastTranslatedOut = ""
                 gateway?.resetRateLimitCounter()
 
-                val srcName = sourceLabel(controller.packageName)
                 _status.value = _status.value.copy(
-                    isPlaying = isPlaying,
-                    isAd = false,
-                    trackKey = trackKey,
-                    trackTitle = title,
-                    trackArtist = artist,
-                    trackAlbum = album,
-                    currentLyric = "Fetching lyrics...",
-                    lyricLines = emptyList(),
-                    activeLyricIndex = -1,
-                    sourceApp = srcName,
-                    lyricsSource = "",
-                    rawLrc = "",
-                    hasCoverArt = false,
-                    rateLimitedCount = 0
+                    isPlaying = isPlaying, isAd = false, trackKey = trackKey, trackTitle = title,
+                    trackArtist = artist, trackAlbum = album, currentLyric = "Fetching lyrics...",
+                    translatedLyric = "", lyricLines = emptyList(), plainLines = emptyList(),
+                    activeLyricIndex = -1, sourceApp = sourceLabel(controller.packageName),
+                    lyricsSource = "", rawLrc = "", hasCoverArt = false, rateLimitedCount = 0
                 )
 
-                currentCoverInfo = artClient.fetchCover(title, artist)
+                val fetchedCover = artClient.fetchCover(title, artist)
+                val embeddedBmp = meta?.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART)
+                    ?: meta?.getBitmap(MediaMetadata.METADATA_KEY_ART)
+                currentCoverInfo = if (fetchedCover.bitmap != null) {
+                    fetchedCover
+                } else if (embeddedBmp != null) {
+                    CoverInfo(
+                        url = fetchedCover.url,
+                        bitmap = embeddedBmp,
+                        accentColorInt = artClient.extractDominantColor(embeddedBmp)
+                    )
+                } else {
+                    fetchedCover
+                }
                 _status.value = _status.value.copy(
                     coverBitmap = currentCoverInfo.bitmap,
                     accentColorInt = currentCoverInfo.accentColorInt
@@ -296,22 +295,16 @@ class StatusifyService : Service() {
                 }
 
                 currentLyrics = lrclib.fetchLyrics(
-                    trackKey = trackKey,
-                    title = title,
-                    artist = artist,
-                    album = album,
-                    durationSec = (durationMs / 1000L).toInt()
+                    trackKey = trackKey, title = title, artist = artist,
+                    album = album, durationSec = (durationMs / 1000L).toInt()
                 )
             }
 
-            // Record history after 15 seconds of listening
             if (isPlaying && !recordedHistoryForTrack && SystemClock.elapsedRealtime() - currentTrackStartedAtMs >= 15_000L) {
                 recordedHistoryForTrack = true
                 store.recordHistory(
                     HistoryEntry(
-                        title = title,
-                        artist = artist,
-                        album = album,
+                        title = title, artist = artist, album = album,
                         source = sourceLabel(controller.packageName),
                         playedAtMs = System.currentTimeMillis(),
                         durationSec = (durationMs / 1000L).toInt(),
@@ -320,32 +313,54 @@ class StatusifyService : Service() {
                 )
             }
 
-            val rawPosition = computePositionMs(pb)
-            if (!isPlaying) {
+            val isSpotify = SPOTIFY_KEYWORDS.any { controller.packageName.lowercase().contains(it) }
+            val encodedQuery = URLEncoder.encode("$artist $title", "UTF-8")
+            val btnLabel = if (store.enableListenButton) {
+                if (isSpotify) "Listen on Spotify" else "Listen on YT Music"
+            } else null
+            val btnUrl = if (store.enableListenButton) {
+                if (isSpotify) "https://open.spotify.com/search/$encodedQuery"
+                else "https://music.youtube.com/search?q=$encodedQuery"
+            } else null
+
+            val nowElapsed = SystemClock.elapsedRealtime()
+            val reportedPosition = computePositionMs(pb)
+            val recentSkip = (nowElapsed - lastSkipAttemptElapsedMs) < 5_000L
+            val bogusPauseAfterSkip = !isPlaying &&
+                trackKey == lastGoodTrackKey &&
+                audioManager.isMusicActive &&
+                (reportedPosition == 0L || recentSkip)
+
+            val effectivePlaying = isPlaying || bogusPauseAfterSkip
+            val rawPosition = if (bogusPauseAfterSkip) {
+                (lastGoodPositionMs + (nowElapsed - lastGoodPositionElapsedMs)).coerceAtLeast(0L)
+            } else {
+                reportedPosition
+            }
+            if (effectivePlaying) {
+                lastGoodTrackKey = trackKey
+                lastGoodPositionMs = rawPosition
+                lastGoodPositionElapsedMs = nowElapsed
+            }
+
+            if (!effectivePlaying) {
                 if (!store.showPausedStatus) {
                     gateway?.clearPresence()
                 } else {
                     gateway?.updatePresence(
                         PresencePayload(
-                            title = maybeCensor(title),
-                            details = maybeCensor(title),
-                            state = "Paused — ${maybeCensor(artist)}",
-                            album = maybeCensor(album),
-                            coverExternalAsset = currentCoverAsset,
-                            startMs = null,
-                            endMs = null
+                            title = maybeCensor(title), details = maybeCensor(title),
+                            state = "Paused — ${maybeCensor(artist)}", album = maybeCensor(album),
+                            coverExternalAsset = currentCoverAsset, buttonLabel = btnLabel, buttonUrl = btnUrl,
+                            startMs = null, endMs = null
                         )
                     )
                 }
                 _status.value = _status.value.copy(
-                    isPlaying = false,
-                    positionMs = rawPosition,
-                    durationMs = durationMs,
-                    currentLyric = "Paused",
-                    lyricLines = currentLyrics.synced,
-                    lyricsSource = currentLyrics.sourceLabel,
-                    rawLrc = currentLyrics.rawLrc,
-                    hasCoverArt = !currentCoverAsset.isNullOrBlank(),
+                    isPlaying = false, positionMs = rawPosition, durationMs = durationMs,
+                    currentLyric = "Paused", lyricLines = currentLyrics.synced,
+                    plainLines = currentLyrics.plainLines, lyricsSource = currentLyrics.sourceLabel,
+                    rawLrc = currentLyrics.rawLrc, hasCoverArt = !currentCoverAsset.isNullOrBlank(),
                     rateLimitedCount = gateway?.rateLimitedCount ?: 0
                 )
                 delay(600L)
@@ -361,6 +376,14 @@ class StatusifyService : Service() {
                 else -> store.instrumentalText
             }
 
+            if (store.enableTranslation && resolvedText != lastTranslatedSrc && resolvedText != store.instrumentalText) {
+                lastTranslatedSrc = resolvedText
+                val targetLang = if (store.language == "ar") "ar" else "en"
+                lastTranslatedOut = translator.translateOrRomanize(resolvedText, targetLang)
+            } else if (!store.enableTranslation) {
+                lastTranslatedOut = ""
+            }
+
             val startWall = System.currentTimeMillis() - rawPosition
             val endWall = if (durationMs > 0L) startWall + durationMs else null
 
@@ -374,28 +397,20 @@ class StatusifyService : Service() {
                     title = cleanTitle,
                     details = applyTemplate(store.detailsTemplate, cleanTitle, cleanArtist, cleanAlbum, cleanLyric),
                     state = applyTemplate(store.stateTemplate, cleanTitle, cleanArtist, cleanAlbum, cleanLyric),
-                    album = cleanAlbum,
-                    coverExternalAsset = currentCoverAsset,
-                    startMs = startWall,
-                    endMs = endWall
+                    album = cleanAlbum, coverExternalAsset = currentCoverAsset,
+                    buttonLabel = btnLabel, buttonUrl = btnUrl,
+                    startMs = startWall, endMs = endWall
                 )
             )
 
             _status.value = _status.value.copy(
-                isPlaying = true,
-                isAd = false,
-                trackKey = trackKey,
-                trackTitle = title,
-                trackArtist = artist,
-                trackAlbum = album,
-                positionMs = rawPosition,
-                durationMs = durationMs,
-                currentLyric = cleanLyric,
-                lyricLines = currentLyrics.synced,
-                activeLyricIndex = activeIdx,
-                lyricsSource = currentLyrics.sourceLabel,
-                rawLrc = currentLyrics.rawLrc,
-                hasCoverArt = !currentCoverAsset.isNullOrBlank(),
+                isPlaying = true, isAd = false, trackKey = trackKey, trackTitle = title,
+                trackArtist = artist, trackAlbum = album, positionMs = rawPosition,
+                durationMs = durationMs, currentLyric = cleanLyric,
+                translatedLyric = lastTranslatedOut,
+                lyricLines = currentLyrics.synced, plainLines = currentLyrics.plainLines,
+                activeLyricIndex = activeIdx, lyricsSource = currentLyrics.sourceLabel,
+                rawLrc = currentLyrics.rawLrc, hasCoverArt = !currentCoverAsset.isNullOrBlank(),
                 rateLimitedCount = gateway?.rateLimitedCount ?: 0
             )
             updateNotification("$title — $cleanLyric")
@@ -414,20 +429,45 @@ class StatusifyService : Service() {
         return terms.any { hay.contains(it) }
     }
 
-    private fun sourceLabel(pkg: String): String =
-        if (pkg in SPOTIFY_PACKAGES) "Spotify" else "YouTube Music"
+    private fun sourceLabel(pkg: String): String {
+        val p = pkg.lowercase()
+        return when {
+            SPOTIFY_KEYWORDS.any { p.contains(it) } -> "Spotify"
+            YTMUSIC_KEYWORDS.any { p.contains(it) } -> "YouTube Music"
+            p.contains("soundcloud") -> "SoundCloud"
+            p.contains("apple.android.music") -> "Apple Music"
+            p.contains("anghami") -> "Anghami"
+            p.contains("deezer") -> "Deezer"
+            p.contains("tidal") -> "Tidal"
+            p.contains("sec.android.app.music") -> "Samsung Music"
+            p.contains("poweramp") -> "Poweramp"
+            p.contains("vlc") -> "VLC"
+            else -> runCatching {
+                val ai = packageManager.getApplicationInfo(pkg, 0)
+                packageManager.getApplicationLabel(ai).toString()
+            }.getOrDefault("Music")
+        }
+    }
 
     private fun findActiveMusicController(msm: MediaSessionManager): MediaController? {
         if (!MediaListenerService.isEnabled(this)) return null
-        val allowed = buildSet {
-            if (store.enableSpotify) addAll(SPOTIFY_PACKAGES)
-            if (store.enableYoutubeMusic) addAll(YTMUSIC_PACKAGES)
-        }
         val controllers = runCatching {
             msm.getActiveSessions(MediaListenerService.componentName(this))
         }.getOrDefault(emptyList())
-
-        val matching = controllers.filter { it.packageName in allowed }
+        val matching = controllers.filter { ctrl ->
+            val p = ctrl.packageName.lowercase()
+            val isSpotify = SPOTIFY_KEYWORDS.any { p.contains(it) }
+            val isYtMusic = YTMUSIC_KEYWORDS.any { p.contains(it) }
+            val isOtherMusic = KNOWN_MUSIC_KEYWORDS.any { p.contains(it) }
+            val hasTitle = !ctrl.metadata?.getString(MediaMetadata.METADATA_KEY_TITLE).isNullOrBlank()
+            when {
+                isSpotify -> store.enableSpotify
+                isYtMusic -> store.enableYoutubeMusic
+                isOtherMusic -> store.enableAllApps
+                store.enableAllApps -> hasTitle
+                else -> false
+            }
+        }
         return matching.firstOrNull { it.playbackState?.state == PlaybackState.STATE_PLAYING }
             ?: matching.firstOrNull()
     }
@@ -453,8 +493,7 @@ class StatusifyService : Service() {
 
     private fun createNotificationChannel() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val nm = getSystemService(NotificationManager::class.java)
-            nm.createNotificationChannel(
+            getSystemService(NotificationManager::class.java).createNotificationChannel(
                 NotificationChannel(CHANNEL_ID, "Statusify Sync", NotificationManager.IMPORTANCE_LOW)
             )
         }
