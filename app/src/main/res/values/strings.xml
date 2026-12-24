@@ -1,0 +1,4 @@
+<resources>
+    <string name="app_name">Statusify Android</string>
+    <string name="notification_listener_label">Statusify Media Reader</string>
+</resources>
