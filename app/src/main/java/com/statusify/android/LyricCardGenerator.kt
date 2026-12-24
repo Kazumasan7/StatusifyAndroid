@@ -25,30 +25,44 @@ object LyricCardGenerator {
         title: String,
         artist: String,
         coverBitmap: Bitmap?,
-        accentColorInt: Int
+        accentColorInt: Int,
+        storyFormat: Boolean = false,
+        bgMode: String = "cover"
     ) {
-        val size = 1080
-        val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+        val w = 1080
+        val h = if (storyFormat) 1920 else 1080
+        val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bmp)
 
-        val darkBg = Color.rgb(14, 14, 20)
+        val topColor = when (bgMode) {
+            "amoled" -> Color.rgb(6, 6, 8)
+            "crimson" -> Color.rgb(138, 18, 36)
+            else -> accentColorInt
+        }
+        val darkBg = when (bgMode) {
+            "amoled" -> Color.BLACK
+            "crimson" -> Color.rgb(18, 6, 10)
+            else -> Color.rgb(14, 14, 20)
+        }
         val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             shader = LinearGradient(
-                0f, 0f, size.toFloat(), size.toFloat(),
-                intArrayOf(accentColorInt, darkBg),
+                0f, 0f, w.toFloat(), h.toFloat(),
+                intArrayOf(topColor, darkBg),
                 floatArrayOf(0f, 0.85f),
                 Shader.TileMode.CLAMP
             )
         }
-        canvas.drawRect(0f, 0f, size.toFloat(), size.toFloat(), bgPaint)
+        canvas.drawRect(0f, 0f, w.toFloat(), h.toFloat(), bgPaint)
 
-        // Subtle card overlay
-        val cardRect = RectF(64f, 64f, size - 64f, size - 64f)
-        val cardPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(145, 16, 16, 22) }
+        val padY = if (storyFormat) 180f else 64f
+        val cardRect = RectF(64f, padY, w - 64f, h - padY)
+        val cardPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = if (bgMode == "amoled") Color.argb(230, 14, 14, 18) else Color.argb(145, 16, 16, 22)
+        }
         canvas.drawRoundRect(cardRect, 48f, 48f, cardPaint)
 
-        // Header: cover + song info
-        val artRect = RectF(124f, 128f, 264f, 268f)
+        val artTop = padY + 64f
+        val artRect = RectF(124f, artTop, 264f, artTop + 140f)
         if (coverBitmap != null) {
             val path = Path().apply { addRoundRect(artRect, 24f, 24f, Path.Direction.CW) }
             canvas.save()
@@ -56,7 +70,7 @@ object LyricCardGenerator {
             canvas.drawBitmap(coverBitmap, null, artRect, Paint(Paint.FILTER_BITMAP_FLAG))
             canvas.restore()
         } else {
-            val artBg = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = accentColorInt }
+            val artBg = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = topColor }
             canvas.drawRoundRect(artRect, 24f, 24f, artBg)
         }
 
@@ -69,32 +83,30 @@ object LyricCardGenerator {
             color = Color.argb(200, 220, 220, 232)
             textSize = 34f
         }
-        canvas.drawText(title.take(28), 300f, 188f, titlePaint)
-        canvas.drawText(artist.take(32), 300f, 238f, artistPaint)
+        canvas.drawText(title.take(28), 300f, artTop + 60f, titlePaint)
+        canvas.drawText(artist.take(32), 300f, artTop + 110f, artistPaint)
 
-        // Lyric text block
         val textPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.WHITE
-            textSize = if (lyric.length > 70) 58f else 72f
+            textSize = if (lyric.length > 70) 58f else if (storyFormat) 82f else 72f
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
         }
-        val layout = StaticLayout.Builder.obtain(lyric, 0, lyric.length, textPaint, size - 256)
+        val layout = StaticLayout.Builder.obtain(lyric, 0, lyric.length, textPaint, w - 256)
             .setAlignment(Layout.Alignment.ALIGN_NORMAL)
-            .setLineSpacing(14f, 1.0f)
+            .setLineSpacing(16f, 1.0f)
             .build()
-        val textTop = ((size - layout.height) / 2f).coerceAtLeast(320f)
+        val textTop = ((h - layout.height) / 2f).coerceAtLeast(artTop + 200f)
         canvas.save()
         canvas.translate(128f, textTop)
         layout.draw(canvas)
         canvas.restore()
 
-        // Footer branding
         val footerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.argb(180, 255, 255, 255)
             textSize = 30f
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
         }
-        canvas.drawText("Statusify Android", 128f, size - 122f, footerPaint)
+        canvas.drawText("Statusify Android", 128f, h - padY - 58f, footerPaint)
 
         val dir = File(context.cacheDir, "shared_cards").apply { mkdirs() }
         val file = File(dir, "statusify_lyric_card.png")

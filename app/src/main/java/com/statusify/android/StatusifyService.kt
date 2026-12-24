@@ -54,7 +54,9 @@ data class LiveStatus(
     val coverBitmap: Bitmap? = null,
     val accentColorInt: Int = Color.rgb(168, 28, 48),
     val hasCoverArt: Boolean = false,
-    val rateLimitedCount: Int = 0
+    val rateLimitedCount: Int = 0,
+    val sleepEndMs: Long = 0L,
+    val hasListenButton: Boolean = true
 )
 
 class StatusifyService : Service() {
@@ -67,6 +69,9 @@ class StatusifyService : Service() {
         const val ACTION_MEDIA_PREV = "com.statusify.android.MEDIA_PREV"
         const val ACTION_MEDIA_PLAY_PAUSE = "com.statusify.android.MEDIA_PLAY_PAUSE"
         const val ACTION_MEDIA_NEXT = "com.statusify.android.MEDIA_NEXT"
+        const val ACTION_RECONNECT_DISCORD = "com.statusify.android.RECONNECT"
+        const val ACTION_SET_SLEEP_TIMER = "com.statusify.android.SLEEP_TIMER"
+        const val EXTRA_SLEEP_MINUTES = "sleep_minutes"
 
         private val _status = MutableStateFlow(LiveStatus())
         val status: StateFlow<LiveStatus> = _status
@@ -101,6 +106,8 @@ class StatusifyService : Service() {
     private var lastGoodPositionMs = 0L
     private var lastGoodPositionElapsedMs = 0L
     private var lastSkipAttemptElapsedMs = 0L
+    private var sleepEndMs = 0L
+    private var lastWidgetText = ""
 
     override fun onCreate() {
         super.onCreate()
@@ -121,6 +128,30 @@ class StatusifyService : Service() {
                 if (syncPaused) gateway?.clearPresence()
                 _status.value = _status.value.copy(syncPaused = syncPaused)
                 updateNotification(if (syncPaused) "Sync paused" else "Sync resumed")
+                return START_STICKY
+            }
+            ACTION_RECONNECT_DISCORD -> {
+                val tok = store.discordToken
+                if (tok.isNotBlank()) {
+                    gateway?.disconnect()
+                    gateway = DiscordGatewayClient(tok, store.applicationId) { stateMsg ->
+                        _status.value = _status.value.copy(discordState = stateMsg)
+                        updateNotification(stateMsg)
+                    }.also { it.connect() }
+                    Toast.makeText(this, if (store.language == "ar") "جاري إعادة الاتصال بديسكورد..." else "Reconnecting to Discord...", Toast.LENGTH_SHORT).show()
+                }
+                return START_STICKY
+            }
+            ACTION_SET_SLEEP_TIMER -> {
+                val mins = intent.getIntExtra(EXTRA_SLEEP_MINUTES, 0)
+                sleepEndMs = if (mins > 0) System.currentTimeMillis() + mins * 60_000L else 0L
+                _status.value = _status.value.copy(sleepEndMs = sleepEndMs)
+                val msg = if (mins > 0) {
+                    if (store.language == "ar") "تم ضبط مؤقت النوم: $mins دقيقة" else "Sleep timer set: $mins min"
+                } else {
+                    if (store.language == "ar") "تم إلغاء مؤقت النوم" else "Sleep timer cancelled"
+                }
+                Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
                 return START_STICKY
             }
             ACTION_RELOAD_LYRICS -> { currentTrackKey = ""; return START_STICKY }
@@ -195,6 +226,14 @@ class StatusifyService : Service() {
         val msm = getSystemService(Context.MEDIA_SESSION_SERVICE) as MediaSessionManager
 
         while (scope.isActive) {
+            if (sleepEndMs > 0L && System.currentTimeMillis() >= sleepEndMs) {
+                sleepEndMs = 0L
+                syncPaused = true
+                gateway?.clearPresence()
+                _status.value = _status.value.copy(syncPaused = true, sleepEndMs = 0L)
+                updateNotification("Sleep timer ended — sync paused")
+                StatusifyWidgetProvider.updateAll(this, _status.value)
+            }
             if (syncPaused) { delay(500L); continue }
 
             val controller = findActiveMusicController(msm)
@@ -436,9 +475,15 @@ class StatusifyService : Service() {
                 lyricLines = currentLyrics.synced, plainLines = currentLyrics.plainLines,
                 activeLyricIndex = activeIdx, lyricsSource = currentLyrics.sourceLabel,
                 rawLrc = currentLyrics.rawLrc, hasCoverArt = !currentCoverAsset.isNullOrBlank(),
-                rateLimitedCount = gateway?.rateLimitedCount ?: 0
+                rateLimitedCount = gateway?.rateLimitedCount ?: 0,
+                sleepEndMs = sleepEndMs, hasListenButton = store.enableListenButton
             )
             updateNotification("$title — $cleanLyric")
+            val wKey = "$title|$cleanLyric|$syncPaused|${store.displayMode}"
+            if (wKey != lastWidgetText) {
+                lastWidgetText = wKey
+                StatusifyWidgetProvider.updateAll(this, _status.value)
+            }
 
             delay(200L)
         }

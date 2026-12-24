@@ -61,6 +61,18 @@
             </intent-filter>
         </service>
 
+        <receiver
+            android:name=".StatusifyWidgetProvider"
+            android:exported="true"
+            android:label="Statusify Android">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/statusify_widget_info" />
+        </receiver>
+
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.fileprovider"

@@ -87,6 +87,14 @@ class SettingsStore(context: Context) {
         get() = prefs.getLong("presend_lead_ms", 500L)
         set(value) = prefs.edit().putLong("presend_lead_ms", value.coerceIn(0L, 2000L)).apply()
 
+    var themeMode: String
+        get() = prefs.getString("theme_mode", "dynamic").orEmpty()
+        set(value) = prefs.edit().putString("theme_mode", value).apply()
+
+    var hapticsEnabled: Boolean
+        get() = prefs.getBoolean("haptics_enabled", true)
+        set(value) = prefs.edit().putBoolean("haptics_enabled", value).apply()
+
     var displayMode: String
         get() = prefs.getString("display_mode", "lyrics").orEmpty()
         set(value) = prefs.edit().putString("display_mode", value).apply()
@@ -106,6 +114,14 @@ class SettingsStore(context: Context) {
     var blacklistRaw: String
         get() = prefs.getString("blacklist_raw", "").orEmpty()
         set(value) = prefs.edit().putString("blacklist_raw", value).apply()
+
+    fun addBlacklistTerm(term: String) {
+        val clean = term.trim()
+        if (clean.isEmpty()) return
+        val existing = getBlacklistTerms()
+        if (existing.any { it.equals(clean, ignoreCase = true) }) return
+        blacklistRaw = if (blacklistRaw.isBlank()) clean else "${blacklistRaw.trimEnd()}, $clean"
+    }
 
     fun getBlacklistTerms(): List<String> =
         blacklistRaw.split(",", "\n")

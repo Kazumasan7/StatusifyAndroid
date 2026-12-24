@@ -12,6 +12,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -40,7 +41,13 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Block
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.VerticalAlignCenter
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Lyrics
 import androidx.compose.material.icons.rounded.MusicNote
@@ -95,7 +102,9 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
@@ -112,6 +121,7 @@ import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlin.math.abs
 
 class MainActivity : ComponentActivity() {
     private val notifPermLauncher = registerForActivityResult(
@@ -127,7 +137,13 @@ class MainActivity : ComponentActivity() {
 
         setContent {
             val live by StatusifyService.status.collectAsState()
-            val targetAccent = Color(live.accentColorInt)
+            var themeMode by remember { mutableStateOf(store.themeMode) }
+            val targetAccent = when (themeMode) {
+                "crimson" -> Color(0xFFD62845)
+                "spotify" -> Color(0xFF1DB954)
+                "amoled" -> Color(0xFFE53945)
+                else -> Color(live.accentColorInt)
+            }
             val accent by animateColorAsState(targetAccent, tween(650), label = "accent")
             val readableAccent = Color(
                 red = (accent.red * 0.72f + 0.28f).coerceIn(0f, 1f),
@@ -143,7 +159,7 @@ class MainActivity : ComponentActivity() {
                     colorScheme = darkColorScheme(
                         primary = readableAccent,
                         secondary = readableAccent,
-                        background = Color(0xFF09090C),
+                        background = if (themeMode == "amoled") Color.Black else Color(0xFF09090C),
                         surface = Color(0xFF14141A),
                         surfaceVariant = Color(0xFF1E1E27),
                         onPrimary = Color.White,
@@ -157,6 +173,8 @@ class MainActivity : ComponentActivity() {
                         live = live,
                         accent = accent,
                         readableAccent = readableAccent,
+                        themeMode = themeMode,
+                        onThemeChange = { themeMode = it; store.themeMode = it },
                         isAr = lang == "ar",
                         onToggleLanguage = {
                             lang = if (lang == "ar") "en" else "ar"
@@ -188,6 +206,8 @@ private fun StatusifyApp(
     live: LiveStatus,
     accent: Color,
     readableAccent: Color,
+    themeMode: String,
+    onThemeChange: (String) -> Unit,
     isAr: Boolean,
     onToggleLanguage: () -> Unit,
     openNotificationAccess: () -> Unit,
@@ -232,10 +252,10 @@ private fun StatusifyApp(
         )
     }
 
-    val bgBrush = if (selectedTab == 0) {
-        Brush.verticalGradient(listOf(accent.copy(alpha = 0.30f), Color(0xFF121218), Color(0xFF09090C)))
-    } else {
-        Brush.verticalGradient(listOf(Color(0xFF101015), Color(0xFF09090C)))
+    val bgBrush = when {
+        themeMode == "amoled" -> Brush.verticalGradient(listOf(Color.Black, Color.Black))
+        selectedTab == 0 -> Brush.verticalGradient(listOf(accent.copy(alpha = 0.30f), Color(0xFF121218), Color(0xFF09090C)))
+        else -> Brush.verticalGradient(listOf(Color(0xFF101015), Color(0xFF09090C)))
     }
 
     Scaffold(
@@ -304,6 +324,7 @@ private fun StatusifyApp(
                 2 -> HistoryTab(store = store, accent = readableAccent, isAr = isAr)
                 3 -> SettingsTab(
                     store = store, live = live, hasAccess = hasAccess, isAr = isAr,
+                    themeMode = themeMode, onThemeChange = onThemeChange,
                     onToggleLanguage = onToggleLanguage,
                     openNotificationAccess = openNotificationAccess
                 )
@@ -324,17 +345,78 @@ private fun NowPlayingTab(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
+        val ctx = LocalContext.current
+        val haptics = LocalHapticFeedback.current
+        var showShareDialog by remember { mutableStateOf(false) }
+        var shareStoryFormat by remember { mutableStateOf(false) }
+        var shareBgMode by remember { mutableStateOf("cover") }
+
+        if (showShareDialog && live.trackTitle.isNotBlank()) {
+            LyricCardStyleDialog(
+                isAr = isAr,
+                storyFormat = shareStoryFormat,
+                bgMode = shareBgMode,
+                onFormatChange = { shareStoryFormat = it },
+                onBgChange = { shareBgMode = it },
+                onDismiss = { showShareDialog = false },
+                onShare = {
+                    showShareDialog = false
+                    LyricCardGenerator.shareLyricCard(
+                        ctx,
+                        live.currentLyric.ifBlank { live.trackTitle },
+                        live.trackTitle, live.trackArtist,
+                        live.coverBitmap, live.accentColorInt,
+                        storyFormat = shareStoryFormat, bgMode = shareBgMode
+                    )
+                }
+            )
+        }
+
         Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-            Text("Statusify Android v4.2", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = Color.White)
-            Surface(
-                shape = RoundedCornerShape(50),
-                color = if (live.discordState.startsWith("Connected")) accent.copy(alpha = 0.8f) else Color(0xFF282834)
-            ) {
-                Text(
-                    text = if (live.running) live.discordState else if (isAr) "متوقف" else "Offline",
-                    style = MaterialTheme.typography.labelSmall, color = Color.White,
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp), maxLines = 1
-                )
+            Text("Statusify Android v4.3", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = Color.White)
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                if (live.trackKey.isNotBlank()) {
+                    IconButton(onClick = onSearchLyrics, modifier = Modifier.size(34.dp)) {
+                        Icon(Icons.Rounded.Search, "Search", tint = Color.White, modifier = Modifier.size(20.dp))
+                    }
+                    IconButton(onClick = { showShareDialog = true }, modifier = Modifier.size(34.dp)) {
+                        Icon(Icons.Rounded.Share, "Share", tint = Color.White, modifier = Modifier.size(20.dp))
+                    }
+                    IconButton(onClick = {
+                        store.addBlacklistTerm(live.trackTitle)
+                        if (store.hapticsEnabled) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        Toast.makeText(ctx, if (isAr) "تم حظر الأغنية من ديسكورد" else "Song blocked from Discord", Toast.LENGTH_SHORT).show()
+                    }, modifier = Modifier.size(34.dp)) {
+                        Icon(Icons.Rounded.Block, "Block song", tint = Color(0xFFFF8A8A), modifier = Modifier.size(20.dp))
+                    }
+                }
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = if (live.discordState.startsWith("Connected")) accent.copy(alpha = 0.8f) else Color(0xFF282834),
+                    modifier = Modifier.clickable {
+                        if (live.running) {
+                            val i = Intent(ctx, StatusifyService::class.java).apply { action = StatusifyService.ACTION_RECONNECT_DISCORD }
+                            ctx.startService(i)
+                        }
+                    }
+                ) {
+                    Text(
+                        text = if (live.running) live.discordState else if (isAr) "متوقف" else "Offline",
+                        style = MaterialTheme.typography.labelSmall, color = Color.White,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp), maxLines = 1
+                    )
+                }
+            }
+        }
+
+        if (!hasAccess || !hasToken || store.applicationId.isBlank()) {
+            Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF1A1A24)), modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(if (isAr) "قائمة الإعداد السريع" else "Quick Setup Checklist", color = accent, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelMedium)
+                    SetupCheckRow(if (isAr) "صلاحية قراءة الإشعارات" else "Notification Access", hasAccess)
+                    SetupCheckRow(if (isAr) "تسجيل دخول ديسكورد (Token)" else "Discord Login (Token)", hasToken)
+                    SetupCheckRow(if (isAr) "Application ID (للغلاف والأزرار)" else "Application ID (Cover & Button)", store.applicationId.isNotBlank())
+                }
             }
         }
 
@@ -393,25 +475,53 @@ private fun NowPlayingTab(
             }
         }
 
-        Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF18191E)), shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()) {
-            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text(if (isAr) "معاينة الحالة على ديسكورد" else "LIVE ON DISCORD", style = MaterialTheme.typography.labelSmall, color = Color(0xFF9EA2B0))
+        Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF111214)), shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()) {
+            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        if (live.trackTitle.isNotBlank()) "Listening to ${live.trackTitle}" else if (isAr) "معاينة الحالة على ديسكورد" else "LIVE ON DISCORD",
+                        style = MaterialTheme.typography.labelSmall, color = Color(0xFFB5BAC1), fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    if (live.sleepEndMs > System.currentTimeMillis()) {
+                        val remMin = ((live.sleepEndMs - System.currentTimeMillis()) / 60_000L) + 1L
+                        Text("⏱ ${remMin}m", style = MaterialTheme.typography.labelSmall, color = accent)
+                    }
+                }
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Surface(shape = RoundedCornerShape(10.dp), color = Color(0xFF282A33), modifier = Modifier.size(52.dp)) {
+                    Surface(shape = RoundedCornerShape(10.dp), color = Color(0xFF2B2D31), modifier = Modifier.size(56.dp)) {
                         val bmp = live.coverBitmap
                         if (bmp != null) Image(bmp.asImageBitmap(), null, contentScale = ContentScale.Crop)
                         else Box(contentAlignment = Alignment.Center) { Icon(Icons.Rounded.MusicNote, null, tint = accent) }
                     }
                     Column(modifier = Modifier.weight(1f)) {
-                        Text(live.trackTitle.ifBlank { if (isAr) "خامل" else "Idle" }, fontWeight = FontWeight.Bold, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text(live.currentLyric.ifBlank { if (isAr) "بانتظار الموسيقى..." else "Waiting for music..." }, color = accent, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(live.currentLyric.ifBlank { live.trackTitle.ifBlank { if (isAr) "بانتظار الموسيقى..." else "Waiting for music..." } }, fontWeight = FontWeight.Bold, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(live.trackArtist.ifBlank { if (isAr) "خامل" else "Idle" }, color = Color(0xFFB5BAC1), style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         if (live.translatedLyric.isNotBlank()) {
-                            Text(live.translatedLyric, color = Color(0xFFB4B4C2), style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(live.translatedLyric, color = accent, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                         Text(
                             text = "Lyrics: ${live.lyricsSource.ifBlank { "-" }} • Skipped: ${live.rateLimitedCount}",
-                            style = MaterialTheme.typography.labelSmall, color = Color(0xFF9EA2B0)
+                            style = MaterialTheme.typography.labelSmall, color = Color(0xFF80848E)
                         )
+                    }
+                }
+                if (live.durationMs > 0L) {
+                    val prog = (live.positionMs.toFloat() / live.durationMs.toFloat()).coerceIn(0f, 1f)
+                    Box(modifier = Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(50)).background(Color(0xFF2B2D31))) {
+                        Box(modifier = Modifier.fillMaxWidth(prog).height(4.dp).clip(RoundedCornerShape(50)).background(Color(0xFF5865F2)))
+                    }
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text(formatMs(live.positionMs), style = MaterialTheme.typography.labelSmall, color = Color(0xFFB5BAC1))
+                        Text(formatMs(live.durationMs), style = MaterialTheme.typography.labelSmall, color = Color(0xFFB5BAC1))
+                    }
+                }
+                if (live.hasListenButton && live.trackTitle.isNotBlank()) {
+                    Surface(color = Color(0xFF2B2D31), shape = RoundedCornerShape(8.dp), modifier = Modifier.fillMaxWidth()) {
+                        Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(vertical = 6.dp)) {
+                            val btnTxt = if (live.sourceApp.contains("Spotify", true)) "Listen on Spotify" else "Listen on YT Music"
+                            Text(btnTxt, color = Color.White, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+                        }
                     }
                 }
             }
@@ -427,13 +537,13 @@ private fun NowPlayingTab(
                 val selected = displayMode == key
                 if (selected) {
                     Button(
-                        onClick = { displayMode = key; store.displayMode = key },
+                        onClick = { displayMode = key; store.displayMode = key; if (store.hapticsEnabled) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove) },
                         colors = ButtonDefaults.buttonColors(containerColor = accent),
                         modifier = Modifier.weight(1f)
                     ) { Text(label, color = Color.White, maxLines = 1, style = MaterialTheme.typography.labelMedium) }
                 } else {
                     OutlinedButton(
-                        onClick = { displayMode = key; store.displayMode = key },
+                        onClick = { displayMode = key; store.displayMode = key; if (store.hapticsEnabled) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove) },
                         modifier = Modifier.weight(1f)
                     ) { Text(label, color = Color(0xFFB4B4C2), maxLines = 1, style = MaterialTheme.typography.labelMedium) }
                 }
@@ -512,12 +622,15 @@ private fun LyricsTab(live: LiveStatus, accent: Color, isAr: Boolean, onSearchLy
         )
         Spacer(Modifier.height(10.dp))
 
+        val scopeLyric = rememberCoroutineScope()
         when {
             live.lyricLines.isNotEmpty() -> {
+                Box(modifier = Modifier.fillMaxSize()) {
                 LazyColumn(state = listState, verticalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxSize()) {
                     itemsIndexed(live.lyricLines) { index, line ->
                         val isActive = index == live.activeLyricIndex
                         val isPast = index < live.activeLyricIndex
+                        val dist = if (live.activeLyricIndex >= 0) abs(index - live.activeLyricIndex) else 0
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -544,8 +657,8 @@ private fun LyricsTab(live: LiveStatus, accent: Color, isAr: Boolean, onSearchLy
                                 fontWeight = if (isActive) FontWeight.ExtraBold else FontWeight.SemiBold,
                                 color = when {
                                     isActive -> Color.White
-                                    isPast -> Color.White.copy(alpha = 0.42f)
-                                    else -> Color.White.copy(alpha = 0.65f)
+                                    isPast -> Color.White.copy(alpha = (0.65f - dist * 0.14f).coerceIn(0.22f, 0.65f))
+                                    else -> Color.White.copy(alpha = (0.78f - dist * 0.14f).coerceIn(0.25f, 0.78f))
                                 }
                             )
                             if (isActive && live.translatedLyric.isNotBlank()) {
@@ -553,6 +666,21 @@ private fun LyricsTab(live: LiveStatus, accent: Color, isAr: Boolean, onSearchLy
                             }
                         }
                     }
+                }
+                if (live.activeLyricIndex >= 0) {
+                    val visible = listState.layoutInfo.visibleItemsInfo.map { it.index }
+                    if (live.activeLyricIndex !in visible) {
+                        Button(
+                            onClick = { scopeLyric.launch { listState.animateScrollToItem((live.activeLyricIndex - 2).coerceAtLeast(0)) } },
+                            colors = ButtonDefaults.buttonColors(containerColor = accent),
+                            modifier = Modifier.align(Alignment.BottomEnd).padding(8.dp)
+                        ) {
+                            Icon(Icons.Rounded.VerticalAlignCenter, null, tint = Color.White, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text(if (isAr) "السطر الحالي" else "Current", color = Color.White, style = MaterialTheme.typography.labelSmall)
+                        }
+                    }
+                }
                 }
             }
             live.plainLines.isNotEmpty() -> {
@@ -758,6 +886,7 @@ private fun MiniPlayerBar(live: LiveStatus, accent: Color, onOpen: () -> Unit, o
 @Composable
 private fun SettingsTab(
     store: SettingsStore, live: LiveStatus, hasAccess: Boolean, isAr: Boolean,
+    themeMode: String, onThemeChange: (String) -> Unit,
     onToggleLanguage: () -> Unit, openNotificationAccess: () -> Unit
 ) {
     val ctx = LocalContext.current
@@ -889,7 +1018,7 @@ private fun SettingsTab(
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-            Text(if (isAr) "الإعدادات (v4.2)" else "Settings (v4.2)", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, color = Color.White)
+            Text(if (isAr) "الإعدادات (v4.3)" else "Settings (v4.3)", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, color = Color.White)
             OutlinedButton(onClick = onToggleLanguage) {
                 Text(if (isAr) "EN" else "العربية", color = Color.White)
             }
@@ -932,6 +1061,67 @@ private fun SettingsTab(
             )
             ToggleRow(if (isAr) "تثبيت مكان الفقاعة (منع السحب)" else "Lock overlay position", overlayLocked) {
                 overlayLocked = it; store.overlayLocked = it
+            }
+        }
+
+        ExpandableSection(if (isAr) "المظهر والثيم" else "Theme & Feel", initiallyExpanded = true) {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                listOf(
+                    "dynamic" to (if (isAr) "ديناميكي" else "Dynamic"),
+                    "crimson" to (if (isAr) "أحمر" else "Crimson"),
+                    "spotify" to "Spotify",
+                    "amoled" to "AMOLED"
+                ).forEach { (key, label) ->
+                    val sel = themeMode == key
+                    if (sel) {
+                        Button(onClick = { onThemeChange(key) }, modifier = Modifier.weight(1f)) {
+                            Text(label, color = Color.White, style = MaterialTheme.typography.labelSmall, maxLines = 1)
+                        }
+                    } else {
+                        OutlinedButton(onClick = { onThemeChange(key) }, modifier = Modifier.weight(1f)) {
+                            Text(label, color = Color(0xFFB4B4C2), style = MaterialTheme.typography.labelSmall, maxLines = 1)
+                        }
+                    }
+                }
+            }
+            var hapticsOn by remember { mutableStateOf(store.hapticsEnabled) }
+            ToggleRow(if (isAr) "اهتزاز لمسي خفيف (Haptics)" else "Subtle haptic feedback", hapticsOn) {
+                hapticsOn = it; store.hapticsEnabled = it
+            }
+        }
+
+        ExpandableSection(if (isAr) "مؤقت النوم وتشخيص الاتصال" else "Sleep Timer & Diagnostics", initiallyExpanded = false) {
+            Text(if (isAr) "إيقاف المزامنة تلقائياً بعد:" else "Auto-pause sync after:", color = Color(0xFFE8E8F0), style = MaterialTheme.typography.bodySmall)
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                listOf(0, 15, 30, 60).forEach { mins ->
+                    OutlinedButton(
+                        onClick = {
+                            val i = Intent(ctx, StatusifyService::class.java).apply {
+                                action = StatusifyService.ACTION_SET_SLEEP_TIMER
+                                putExtra(StatusifyService.EXTRA_SLEEP_MINUTES, mins)
+                            }
+                            ctx.startService(i)
+                        },
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text(if (mins == 0) (if (isAr) "إيقاف" else "Off") else "${mins}m", color = Color.White, style = MaterialTheme.typography.labelSmall)
+                    }
+                }
+            }
+            Text(
+                (if (isAr) "حالة الاتصال: " else "Status: ") + live.discordState + " • Rate-skipped: ${live.rateLimitedCount}",
+                style = MaterialTheme.typography.bodySmall, color = Color(0xFFB4B4C2)
+            )
+            OutlinedButton(
+                onClick = {
+                    val i = Intent(ctx, StatusifyService::class.java).apply { action = StatusifyService.ACTION_RECONNECT_DISCORD }
+                    ctx.startService(i)
+                },
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Icon(Icons.Rounded.Refresh, null, tint = Color.White, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(6.dp))
+                Text(if (isAr) "إعادة الاتصال بديسكورد (Reconnect)" else "Reconnect to Discord", color = Color.White)
             }
         }
 
@@ -1159,6 +1349,76 @@ private fun LyricsSearchDialog(
         },
         confirmButton = { TextButton(onClick = onClearPin) { Text("Reset Pin") } },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Close") } }
+    )
+}
+
+@Composable
+private fun SetupCheckRow(label: String, done: Boolean) {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Icon(
+            Icons.Rounded.CheckCircle, null,
+            tint = if (done) Color(0xFF3BA55D) else Color(0xFF555763),
+            modifier = Modifier.size(18.dp)
+        )
+        Text(label, color = if (done) Color.White else Color(0xFFB4B4C2), style = MaterialTheme.typography.bodySmall)
+    }
+}
+
+@Composable
+private fun ExpandableSection(title: String, initiallyExpanded: Boolean = true, content: @Composable () -> Unit) {
+    var expanded by remember { mutableStateOf(initiallyExpanded) }
+    Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF15151D)), shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()) {
+        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth().clickable { expanded = !expanded },
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = Color.White)
+                Icon(if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore, null, tint = Color(0xFFB4B4C2))
+            }
+            AnimatedVisibility(visible = expanded) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    content()
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LyricCardStyleDialog(
+    isAr: Boolean,
+    storyFormat: Boolean,
+    bgMode: String,
+    onFormatChange: (Boolean) -> Unit,
+    onBgChange: (String) -> Unit,
+    onDismiss: () -> Unit,
+    onShare: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(if (isAr) "تصميم بطاقة الكلمات" else "Lyric Card Style") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(if (isAr) "المقاس:" else "Format:", style = MaterialTheme.typography.labelMedium)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    if (!storyFormat) Button(onClick = { onFormatChange(false) }, modifier = Modifier.weight(1f)) { Text("1:1 Post", color = Color.White) }
+                    else OutlinedButton(onClick = { onFormatChange(false) }, modifier = Modifier.weight(1f)) { Text("1:1 Post", color = Color.White) }
+                    if (storyFormat) Button(onClick = { onFormatChange(true) }, modifier = Modifier.weight(1f)) { Text("9:16 Story", color = Color.White) }
+                    else OutlinedButton(onClick = { onFormatChange(true) }, modifier = Modifier.weight(1f)) { Text("9:16 Story", color = Color.White) }
+                }
+                Text(if (isAr) "لون الخلفية:" else "Background:", style = MaterialTheme.typography.labelMedium)
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                    listOf("cover" to (if (isAr) "الغلاف" else "Cover"), "amoled" to "AMOLED", "crimson" to (if (isAr) "أحمر" else "Crimson")).forEach { (k, lbl) ->
+                        if (bgMode == k) Button(onClick = { onBgChange(k) }, modifier = Modifier.weight(1f)) { Text(lbl, color = Color.White, style = MaterialTheme.typography.labelSmall) }
+                        else OutlinedButton(onClick = { onBgChange(k) }, modifier = Modifier.weight(1f)) { Text(lbl, color = Color.White, style = MaterialTheme.typography.labelSmall) }
+                    }
+                }
+            }
+        },
+        confirmButton = { Button(onClick = onShare) { Text(if (isAr) "مشاركة" else "Share", color = Color.White) } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(if (isAr) "إلغاء" else "Cancel") } }
     )
 }
 
