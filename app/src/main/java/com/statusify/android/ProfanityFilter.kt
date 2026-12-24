@@ -12,10 +12,8 @@ object ProfanityFilter {
         RegexOption.IGNORE_CASE
     )
 
-    fun censor(text: String): String {
-        return pattern.replace(text) { match ->
-            val w = match.value
-            if (w.length <= 1) "*" else w.first() + "*".repeat(w.length - 1)
-        }
+    fun censor(text: String): String = pattern.replace(text) { match ->
+        val w = match.value
+        if (w.length <= 1) "*" else w.first() + "*".repeat(w.length - 1)
     }
 }

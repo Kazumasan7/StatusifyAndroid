@@ -48,12 +48,19 @@ class DiscordGatewayClient(
     private var connected = false
     private var manuallyClosed = false
 
-    // Sliding window rate limiter: max 5 presence updates per 20 seconds
+    // Max 5 presence updates per 20 seconds
     private val sendTimestamps = ArrayDeque<Long>()
     private var lastSentFingerprint: String = ""
+    private var lastSkippedFingerprint: String = ""
     private val externalAssetCache = mutableMapOf<String, String>()
+
     var rateLimitedCount: Int = 0
         private set
+
+    fun resetRateLimitCounter() {
+        rateLimitedCount = 0
+        lastSkippedFingerprint = ""
+    }
 
     fun connect() {
         manuallyClosed = false
@@ -90,8 +97,7 @@ class DiscordGatewayClient(
         val asset = runCatching {
             http.newCall(req).execute().use { resp ->
                 if (!resp.isSuccessful) return@use null
-                val body = resp.body?.string() ?: return@use null
-                val arr = JSONArray(body)
+                val arr = JSONArray(resp.body?.string() ?: return@use null)
                 if (arr.length() == 0) return@use null
                 val path = arr.getJSONObject(0).optString("external_asset_path", "")
                 if (path.isBlank()) null else "mp:$path"
@@ -113,22 +119,25 @@ class DiscordGatewayClient(
                 sendTimestamps.removeFirst()
             }
             if (sendTimestamps.size >= 5) {
-                rateLimitedCount++
+                // Count ONCE per distinct waiting lyric line (never every 200ms tick!)
+                if (fingerprint != lastSkippedFingerprint) {
+                    rateLimitedCount++
+                    lastSkippedFingerprint = fingerprint
+                }
                 return
             }
             sendTimestamps.addLast(now)
         }
 
         lastSentFingerprint = fingerprint
+        lastSkippedFingerprint = ""
 
         val activity = JSONObject().apply {
             put("name", payload.title.ifBlank { "Music" })
-            put("type", 2) // Listening
+            put("type", 2)
             put("details", payload.details.ifBlank { payload.title }.take(128))
             put("state", payload.state.ifBlank { "Listening" }.take(128))
-            if (applicationId.isNotBlank()) {
-                put("application_id", applicationId)
-            }
+            if (applicationId.isNotBlank()) put("application_id", applicationId)
             if (payload.startMs != null && payload.endMs != null && payload.endMs > payload.startMs) {
                 put("timestamps", JSONObject().apply {
                     put("start", payload.startMs)
@@ -157,6 +166,7 @@ class DiscordGatewayClient(
 
     fun clearPresence() {
         lastSentFingerprint = ""
+        lastSkippedFingerprint = ""
         val packet = JSONObject().apply {
             put("op", 3)
             put("d", JSONObject().apply {
@@ -196,11 +206,9 @@ class DiscordGatewayClient(
         heartbeatJob = scope.launch {
             delay((intervalMs * 0.5).toLong())
             while (isActive) {
-                val hb = JSONObject().apply {
-                    put("op", 1)
-                    put("d", sequence ?: JSONObject.NULL)
-                }
-                webSocket?.send(hb.toString())
+                webSocket?.send(
+                    JSONObject().put("op", 1).put("d", sequence ?: JSONObject.NULL).toString()
+                )
                 delay(intervalMs)
             }
         }
@@ -213,19 +221,16 @@ class DiscordGatewayClient(
                 if (!json.isNull("s")) sequence = json.getInt("s")
                 when (json.optInt("op")) {
                     10 -> {
-                        val interval = json.getJSONObject("d").getLong("heartbeat_interval")
-                        startHeartbeat(interval)
+                        startHeartbeat(json.getJSONObject("d").getLong("heartbeat_interval"))
                         identify()
                     }
-                    0 -> {
-                        if (json.optString("t") == "READY") {
-                            connected = true
-                            onStatus("Connected to Discord")
-                        }
+                    0 -> if (json.optString("t") == "READY") {
+                        connected = true
+                        onStatus("Connected to Discord")
                     }
                     9 -> {
                         connected = false
-                        onStatus("Invalid Discord session (check token)")
+                        onStatus("Invalid session (check token)")
                     }
                 }
             }

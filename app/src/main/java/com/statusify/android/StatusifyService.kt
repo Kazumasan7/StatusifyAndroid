@@ -7,6 +7,8 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.Color
 import android.media.MediaMetadata
 import android.media.session.MediaController
 import android.media.session.MediaSessionManager
@@ -30,12 +32,22 @@ data class LiveStatus(
     val running: Boolean = false,
     val syncPaused: Boolean = false,
     val discordState: String = "Stopped",
+    val isPlaying: Boolean = false,
+    val isAd: Boolean = false,
     val trackKey: String = "",
     val trackTitle: String = "",
     val trackArtist: String = "",
+    val trackAlbum: String = "",
     val currentLyric: String = "",
+    val lyricLines: List<LyricLine> = emptyList(),
+    val activeLyricIndex: Int = -1,
+    val positionMs: Long = 0L,
+    val durationMs: Long = 0L,
     val sourceApp: String = "",
     val lyricsSource: String = "",
+    val rawLrc: String = "",
+    val coverBitmap: Bitmap? = null,
+    val accentColorInt: Int = Color.rgb(168, 28, 48),
     val hasCoverArt: Boolean = false,
     val rateLimitedCount: Int = 0
 )
@@ -47,6 +59,9 @@ class StatusifyService : Service() {
         const val ACTION_STOP = "com.statusify.android.STOP"
         const val ACTION_TOGGLE_PAUSE = "com.statusify.android.TOGGLE_PAUSE"
         const val ACTION_RELOAD_LYRICS = "com.statusify.android.RELOAD_LYRICS"
+        const val ACTION_MEDIA_PREV = "com.statusify.android.MEDIA_PREV"
+        const val ACTION_MEDIA_PLAY_PAUSE = "com.statusify.android.MEDIA_PLAY_PAUSE"
+        const val ACTION_MEDIA_NEXT = "com.statusify.android.MEDIA_NEXT"
 
         private val _status = MutableStateFlow(LiveStatus())
         val status: StateFlow<LiveStatus> = _status
@@ -62,11 +77,14 @@ class StatusifyService : Service() {
     private var gateway: DiscordGatewayClient? = null
     private var loopJob: Job? = null
 
-    private var syncPaused: Boolean = false
-    private var currentTrackKey: String = ""
-    private var currentLyrics: LyricsResult = LyricsResult(emptyList(), false)
+    private var syncPaused = false
+    private var currentTrackKey = ""
+    private var currentTrackStartedAtMs = 0L
+    private var recordedHistoryForTrack = false
+    private var currentLyrics = LyricsResult(emptyList(), false)
+    private var currentCoverInfo = CoverInfo(null, null, Color.rgb(168, 28, 48))
     private var currentCoverAsset: String? = null
-    private var lastNotificationText: String = ""
+    private var lastNotificationText = ""
 
     override fun onCreate() {
         super.onCreate()
@@ -77,6 +95,7 @@ class StatusifyService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        val msm = getSystemService(Context.MEDIA_SESSION_SERVICE) as MediaSessionManager
         when (intent?.action) {
             ACTION_STOP -> {
                 stopSelf()
@@ -93,6 +112,23 @@ class StatusifyService : Service() {
                 currentTrackKey = ""
                 return START_STICKY
             }
+            ACTION_MEDIA_PREV -> {
+                findActiveMusicController(msm)?.transportControls?.skipToPrevious()
+                return START_STICKY
+            }
+            ACTION_MEDIA_NEXT -> {
+                findActiveMusicController(msm)?.transportControls?.skipToNext()
+                return START_STICKY
+            }
+            ACTION_MEDIA_PLAY_PAUSE -> {
+                val ctrl = findActiveMusicController(msm)
+                if (ctrl?.playbackState?.state == PlaybackState.STATE_PLAYING) {
+                    ctrl.transportControls.pause()
+                } else {
+                    ctrl?.transportControls?.play()
+                }
+                return START_STICKY
+            }
         }
 
         val token = store.discordToken
@@ -103,7 +139,7 @@ class StatusifyService : Service() {
         }
 
         syncPaused = false
-        startForeground(NOTIF_ID, buildNotification("Starting Discord lyrics sync..."))
+        startForeground(NOTIF_ID, buildNotification("Starting Statusify Android..."))
         _status.value = _status.value.copy(running = true, syncPaused = false, discordState = "Connecting...")
 
         gateway?.disconnect()
@@ -114,7 +150,6 @@ class StatusifyService : Service() {
 
         loopJob?.cancel()
         loopJob = scope.launch { pollLoop() }
-
         return START_STICKY
     }
 
@@ -127,6 +162,15 @@ class StatusifyService : Service() {
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
+
+    private fun isAdTrack(title: String, artist: String): Boolean {
+        val t = title.trim().lowercase()
+        val a = artist.trim().lowercase()
+        val adKeywords = listOf("advertisement", "إعلان", "اعلان", "sponsored", "spotify free")
+        if (adKeywords.any { t.contains(it) || a.contains(it) }) return true
+        if (t == "spotify" && (a.isEmpty() || a == "spotify" || a.contains("إعلان"))) return true
+        return false
+    }
 
     private suspend fun pollLoop() {
         val msm = getSystemService(Context.MEDIA_SESSION_SERVICE) as MediaSessionManager
@@ -145,13 +189,22 @@ class StatusifyService : Service() {
                     gateway?.clearPresence()
                 }
                 _status.value = _status.value.copy(
+                    isPlaying = false,
+                    isAd = false,
                     trackKey = "",
                     trackTitle = "",
                     trackArtist = "",
-                    currentLyric = "Nothing playing",
+                    trackAlbum = "",
+                    currentLyric = "",
+                    lyricLines = emptyList(),
+                    activeLyricIndex = -1,
+                    positionMs = 0L,
+                    durationMs = 0L,
                     sourceApp = "",
                     lyricsSource = "",
-                    hasCoverArt = false
+                    rawLrc = "",
+                    hasCoverArt = false,
+                    rateLimitedCount = 0
                 )
                 delay(800L)
                 continue
@@ -166,13 +219,36 @@ class StatusifyService : Service() {
             val isPlaying = pb?.state == PlaybackState.STATE_PLAYING
 
             if (title.isBlank()) {
-                delay(600L)
+                delay(500L)
+                continue
+            }
+
+            // Auto-hide ads (Arabic & English)
+            if (store.hideAds && isAdTrack(title, artist)) {
+                if (currentTrackKey != "__AD__") {
+                    currentTrackKey = "__AD__"
+                    gateway?.clearPresence()
+                    gateway?.resetRateLimitCounter()
+                }
+                _status.value = _status.value.copy(
+                    isPlaying = isPlaying,
+                    isAd = true,
+                    trackTitle = "Ad playing (hidden)",
+                    trackArtist = sourceLabel(controller.packageName),
+                    currentLyric = "Hidden on Discord",
+                    lyricLines = emptyList(),
+                    activeLyricIndex = -1,
+                    rateLimitedCount = 0
+                )
+                delay(800L)
                 continue
             }
 
             if (isBlacklisted(title, artist)) {
                 gateway?.clearPresence()
                 _status.value = _status.value.copy(
+                    isPlaying = isPlaying,
+                    isAd = false,
                     trackTitle = title,
                     trackArtist = artist,
                     currentLyric = "Blocked by blacklist",
@@ -185,19 +261,39 @@ class StatusifyService : Service() {
             val trackKey = "${controller.packageName}|$title|$artist"
             if (trackKey != currentTrackKey) {
                 currentTrackKey = trackKey
+                currentTrackStartedAtMs = SystemClock.elapsedRealtime()
+                recordedHistoryForTrack = false
                 currentLyrics = LyricsResult(emptyList(), false)
                 currentCoverAsset = null
-                val srcName = sourceLabel(controller.packageName)
+                gateway?.resetRateLimitCounter()
 
+                val srcName = sourceLabel(controller.packageName)
                 _status.value = _status.value.copy(
+                    isPlaying = isPlaying,
+                    isAd = false,
                     trackKey = trackKey,
                     trackTitle = title,
                     trackArtist = artist,
+                    trackAlbum = album,
                     currentLyric = "Fetching lyrics...",
+                    lyricLines = emptyList(),
+                    activeLyricIndex = -1,
                     sourceApp = srcName,
                     lyricsSource = "",
-                    hasCoverArt = false
+                    rawLrc = "",
+                    hasCoverArt = false,
+                    rateLimitedCount = 0
                 )
+
+                currentCoverInfo = artClient.fetchCover(title, artist)
+                _status.value = _status.value.copy(
+                    coverBitmap = currentCoverInfo.bitmap,
+                    accentColorInt = currentCoverInfo.accentColorInt
+                )
+
+                if (store.enableAlbumArt && store.applicationId.isNotBlank() && !currentCoverInfo.url.isNullOrBlank()) {
+                    currentCoverAsset = gateway?.resolveExternalAsset(currentCoverInfo.url!!)
+                }
 
                 currentLyrics = lrclib.fetchLyrics(
                     trackKey = trackKey,
@@ -206,15 +302,25 @@ class StatusifyService : Service() {
                     album = album,
                     durationSec = (durationMs / 1000L).toInt()
                 )
-
-                if (store.enableAlbumArt && store.applicationId.isNotBlank()) {
-                    val coverUrl = artClient.fetchCoverUrl(title, artist)
-                    if (!coverUrl.isNullOrBlank()) {
-                        currentCoverAsset = gateway?.resolveExternalAsset(coverUrl)
-                    }
-                }
             }
 
+            // Record history after 15 seconds of listening
+            if (isPlaying && !recordedHistoryForTrack && SystemClock.elapsedRealtime() - currentTrackStartedAtMs >= 15_000L) {
+                recordedHistoryForTrack = true
+                store.recordHistory(
+                    HistoryEntry(
+                        title = title,
+                        artist = artist,
+                        album = album,
+                        source = sourceLabel(controller.packageName),
+                        playedAtMs = System.currentTimeMillis(),
+                        durationSec = (durationMs / 1000L).toInt(),
+                        hasSyncedLyrics = currentLyrics.synced.isNotEmpty()
+                    )
+                )
+            }
+
+            val rawPosition = computePositionMs(pb)
             if (!isPlaying) {
                 if (!store.showPausedStatus) {
                     gateway?.clearPresence()
@@ -232,20 +338,28 @@ class StatusifyService : Service() {
                     )
                 }
                 _status.value = _status.value.copy(
+                    isPlaying = false,
+                    positionMs = rawPosition,
+                    durationMs = durationMs,
                     currentLyric = "Paused",
+                    lyricLines = currentLyrics.synced,
                     lyricsSource = currentLyrics.sourceLabel,
-                    hasCoverArt = !currentCoverAsset.isNullOrBlank()
+                    rawLrc = currentLyrics.rawLrc,
+                    hasCoverArt = !currentCoverAsset.isNullOrBlank(),
+                    rateLimitedCount = gateway?.rateLimitedCount ?: 0
                 )
-                delay(800L)
+                delay(600L)
                 continue
             }
 
-            val rawPosition = computePositionMs(pb)
             val totalOffset = store.offsetMs + store.getSongOffset(trackKey)
-            // Predictive pre-send lead compensates for network latency to Discord Gateway
             val effectivePositionMs = (rawPosition - totalOffset + store.preSendLeadMs).coerceAtLeast(0L)
-            val lyricLine = resolveLyricLine(currentLyrics, effectivePositionMs)
-                .ifBlank { store.instrumentalText }
+            val activeIdx = resolveLyricIndex(currentLyrics, effectivePositionMs)
+            val resolvedText = when {
+                currentLyrics.instrumental -> store.instrumentalText
+                activeIdx >= 0 -> currentLyrics.synced[activeIdx].text.ifBlank { store.instrumentalText }
+                else -> store.instrumentalText
+            }
 
             val startWall = System.currentTimeMillis() - rawPosition
             val endWall = if (durationMs > 0L) startWall + durationMs else null
@@ -253,16 +367,13 @@ class StatusifyService : Service() {
             val cleanTitle = maybeCensor(title)
             val cleanArtist = maybeCensor(artist)
             val cleanAlbum = maybeCensor(album)
-            val cleanLyric = maybeCensor(lyricLine)
-
-            val detailsText = applyTemplate(store.detailsTemplate, cleanTitle, cleanArtist, cleanAlbum, cleanLyric)
-            val stateText = applyTemplate(store.stateTemplate, cleanTitle, cleanArtist, cleanAlbum, cleanLyric)
+            val cleanLyric = maybeCensor(resolvedText)
 
             gateway?.updatePresence(
                 PresencePayload(
                     title = cleanTitle,
-                    details = detailsText,
-                    state = stateText,
+                    details = applyTemplate(store.detailsTemplate, cleanTitle, cleanArtist, cleanAlbum, cleanLyric),
+                    state = applyTemplate(store.stateTemplate, cleanTitle, cleanArtist, cleanAlbum, cleanLyric),
                     album = cleanAlbum,
                     coverExternalAsset = currentCoverAsset,
                     startMs = startWall,
@@ -271,11 +382,19 @@ class StatusifyService : Service() {
             )
 
             _status.value = _status.value.copy(
+                isPlaying = true,
+                isAd = false,
                 trackKey = trackKey,
                 trackTitle = title,
                 trackArtist = artist,
+                trackAlbum = album,
+                positionMs = rawPosition,
+                durationMs = durationMs,
                 currentLyric = cleanLyric,
+                lyricLines = currentLyrics.synced,
+                activeLyricIndex = activeIdx,
                 lyricsSource = currentLyrics.sourceLabel,
+                rawLrc = currentLyrics.rawLrc,
                 hasCoverArt = !currentCoverAsset.isNullOrBlank(),
                 rateLimitedCount = gateway?.rateLimitedCount ?: 0
             )
@@ -285,20 +404,8 @@ class StatusifyService : Service() {
         }
     }
 
-    private fun applyTemplate(
-        template: String,
-        title: String,
-        artist: String,
-        album: String,
-        lyric: String
-    ): String {
-        return template
-            .replace("{title}", title)
-            .replace("{artist}", artist)
-            .replace("{album}", album)
-            .replace("{lyric}", lyric)
-            .trim()
-    }
+    private fun applyTemplate(t: String, title: String, artist: String, album: String, lyric: String): String =
+        t.replace("{title}", title).replace("{artist}", artist).replace("{album}", album).replace("{lyric}", lyric).trim()
 
     private fun isBlacklisted(title: String, artist: String): Boolean {
         val terms = store.getBlacklistTerms()
@@ -327,20 +434,16 @@ class StatusifyService : Service() {
 
     private fun computePositionMs(pb: PlaybackState?): Long {
         if (pb == null) return 0L
-        if (pb.state == PlaybackState.STATE_PLAYING) {
-            val delta = SystemClock.elapsedRealtime() - pb.lastPositionUpdateTime
-            return pb.position + (delta * pb.playbackSpeed).toLong()
-        }
-        return pb.position
+        return if (pb.state == PlaybackState.STATE_PLAYING) {
+            pb.position + ((SystemClock.elapsedRealtime() - pb.lastPositionUpdateTime) * pb.playbackSpeed).toLong()
+        } else pb.position
     }
 
-    private fun resolveLyricLine(lyrics: LyricsResult, positionMs: Long): String {
-        if (lyrics.instrumental) return store.instrumentalText
-        val lines = lyrics.synced
-        if (lines.isEmpty()) return ""
-        var active = ""
-        for (line in lines) {
-            if (positionMs >= line.timeMs) active = line.text else break
+    private fun resolveLyricIndex(lyrics: LyricsResult, positionMs: Long): Int {
+        if (lyrics.instrumental || lyrics.synced.isEmpty()) return -1
+        var active = -1
+        for (i in lyrics.synced.indices) {
+            if (positionMs >= lyrics.synced[i].timeMs) active = i else break
         }
         return active
     }
@@ -350,13 +453,10 @@ class StatusifyService : Service() {
 
     private fun createNotificationChannel() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val channel = NotificationChannel(
-                CHANNEL_ID,
-                "Statusify Sync",
-                NotificationManager.IMPORTANCE_LOW
-            )
             val nm = getSystemService(NotificationManager::class.java)
-            nm.createNotificationChannel(channel)
+            nm.createNotificationChannel(
+                NotificationChannel(CHANNEL_ID, "Statusify Sync", NotificationManager.IMPORTANCE_LOW)
+            )
         }
     }
 
@@ -387,7 +487,6 @@ class StatusifyService : Service() {
     private fun updateNotification(text: String) {
         if (text == lastNotificationText) return
         lastNotificationText = text
-        val nm = getSystemService(NotificationManager::class.java)
-        nm.notify(NOTIF_ID, buildNotification(text))
+        getSystemService(NotificationManager::class.java).notify(NOTIF_ID, buildNotification(text))
     }
 }

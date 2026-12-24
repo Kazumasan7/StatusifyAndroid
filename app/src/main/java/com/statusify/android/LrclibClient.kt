@@ -17,7 +17,8 @@ data class LyricLine(val timeMs: Long, val text: String)
 data class LyricsResult(
     val synced: List<LyricLine>,
     val instrumental: Boolean,
-    val sourceLabel: String = ""
+    val sourceLabel: String = "",
+    val rawLrc: String = ""
 )
 
 data class LyricsSearchCandidate(
@@ -40,15 +41,12 @@ class LrclibClient(
     private val memCache = mutableMapOf<String, LyricsResult>()
     private val lrcRegex = Regex("\\[(\\d{1,2}):(\\d{2})(?:\\.(\\d{1,3}))?](.*)")
 
-    private fun cacheDir(): File? {
-        val ctx = context ?: return null
-        return File(ctx.filesDir, "lyrics_cache").apply { mkdirs() }
-    }
+    private fun cacheDir(): File? =
+        context?.let { File(it.filesDir, "lyrics_cache").apply { mkdirs() } }
 
-    private fun hashKey(key: String): String {
-        val digest = MessageDigest.getInstance("SHA-256").digest(key.toByteArray())
-        return digest.joinToString("") { "%02x".format(it) }.take(24)
-    }
+    private fun hashKey(key: String): String =
+        MessageDigest.getInstance("SHA-256").digest(key.toByteArray())
+            .joinToString("") { "%02x".format(it) }.take(24)
 
     private fun readDisk(key: String): LyricsResult? {
         val dir = cacheDir() ?: return null
@@ -56,10 +54,12 @@ class LrclibClient(
         if (!f.exists()) return null
         return runCatching {
             val obj = JSONObject(f.readText(Charsets.UTF_8))
+            val raw = obj.optString("syncedLyrics", "")
             LyricsResult(
-                synced = parseLrc(obj.optString("syncedLyrics", "")),
+                synced = parseLrc(raw),
                 instrumental = obj.optBoolean("instrumental", false),
-                sourceLabel = obj.optString("sourceLabel", "cached")
+                sourceLabel = obj.optString("sourceLabel", "cached"),
+                rawLrc = raw
             )
         }.getOrNull()
     }
@@ -68,29 +68,30 @@ class LrclibClient(
         val dir = cacheDir() ?: return
         runCatching {
             val f = File(dir, "${hashKey(key)}.json")
-            val obj = JSONObject().apply {
-                put("syncedLyrics", rawSynced)
-                put("instrumental", instrumental)
-                put("sourceLabel", label)
-            }
-            f.writeText(obj.toString(), Charsets.UTF_8)
+            f.writeText(
+                JSONObject()
+                    .put("syncedLyrics", rawSynced)
+                    .put("instrumental", instrumental)
+                    .put("sourceLabel", label)
+                    .toString(),
+                Charsets.UTF_8
+            )
         }
     }
 
     fun pinLyrics(trackKey: String, candidate: LyricsSearchCandidate) {
-        val label = "pinned"
-        writeDisk("pin|$trackKey", candidate.syncedLyrics, candidate.instrumental, label)
+        writeDisk("pin|$trackKey", candidate.syncedLyrics, candidate.instrumental, "pinned")
         memCache["pin|$trackKey"] = LyricsResult(
             synced = parseLrc(candidate.syncedLyrics),
             instrumental = candidate.instrumental,
-            sourceLabel = label
+            sourceLabel = "pinned",
+            rawLrc = candidate.syncedLyrics
         )
     }
 
     fun clearPin(trackKey: String) {
         memCache.remove("pin|$trackKey")
-        val dir = cacheDir() ?: return
-        File(dir, "${hashKey("pin|$trackKey")}.json").delete()
+        cacheDir()?.let { File(it, "${hashKey("pin|$trackKey")}.json").delete() }
     }
 
     suspend fun fetchLyrics(
@@ -100,14 +101,12 @@ class LrclibClient(
         album: String,
         durationSec: Int
     ): LyricsResult = withContext(Dispatchers.IO) {
-        // 1. Pinned user override
         memCache["pin|$trackKey"]?.let { return@withContext it }
         readDisk("pin|$trackKey")?.let {
             memCache["pin|$trackKey"] = it
             return@withContext it
         }
 
-        // 2. Memory + disk cache
         val key = "${title.lowercase()}|${artist.lowercase()}|$durationSec"
         memCache[key]?.let { return@withContext it }
         readDisk(key)?.let {
@@ -115,10 +114,9 @@ class LrclibClient(
             return@withContext it
         }
 
-        // 3. LRCLIB /api/get then /api/search
         val cleanTitle = cleanTrackName(title)
-        val exact = requestGet(cleanTitle, artist, album, durationSec)
-        val chosen = exact ?: requestSearchRaw(cleanTitle, artist)
+        val chosen = requestGet(cleanTitle, artist, album, durationSec)
+            ?: requestSearchRaw(cleanTitle, artist)
 
         val result = if (chosen != null) {
             val isInstrumental = chosen.optBoolean("instrumental", false)
@@ -127,9 +125,9 @@ class LrclibClient(
             if (parsed.isNotEmpty() || isInstrumental) {
                 writeDisk(key, syncedRaw, isInstrumental, "lrclib")
             }
-            LyricsResult(synced = parsed, instrumental = isInstrumental, sourceLabel = "lrclib")
+            LyricsResult(parsed, isInstrumental, "lrclib", syncedRaw)
         } else {
-            LyricsResult(synced = emptyList(), instrumental = false, sourceLabel = "none")
+            LyricsResult(emptyList(), false, "none", "")
         }
 
         memCache[key] = result
@@ -141,14 +139,13 @@ class LrclibClient(
         if (q.isBlank()) return@withContext emptyList()
         val request = Request.Builder()
             .url("https://lrclib.net/api/search?q=$q")
-            .header("User-Agent", "StatusifyAndroid/2.0 (https://github.com/KurepaBoss/Statusify)")
+            .header("User-Agent", "StatusifyAndroid/3.0")
             .build()
 
         runCatching {
             http.newCall(request).execute().use { resp ->
                 if (!resp.isSuccessful) return@use emptyList()
-                val body = resp.body?.string() ?: return@use emptyList()
-                val arr = JSONArray(body)
+                val arr = JSONArray(resp.body?.string() ?: return@use emptyList())
                 (0 until arr.length()).mapNotNull { i ->
                     val o = arr.getJSONObject(i)
                     val synced = o.optString("syncedLyrics", "")
@@ -175,32 +172,28 @@ class LrclibClient(
             if (album.isNotBlank()) append("&album_name=").append(enc(album))
             if (durationSec > 0) append("&duration=").append(durationSec)
         }
-        val request = Request.Builder()
+        val req = Request.Builder()
             .url("https://lrclib.net/api/get?$params")
-            .header("User-Agent", "StatusifyAndroid/2.0 (https://github.com/KurepaBoss/Statusify)")
+            .header("User-Agent", "StatusifyAndroid/3.0")
             .build()
-
         return runCatching {
-            http.newCall(request).execute().use { resp ->
+            http.newCall(req).execute().use { resp ->
                 if (!resp.isSuccessful) return@use null
-                val body = resp.body?.string() ?: return@use null
-                JSONObject(body)
+                JSONObject(resp.body?.string() ?: return@use null)
             }
         }.getOrNull()
     }
 
     private fun requestSearchRaw(title: String, artist: String): JSONObject? {
         val q = enc("$artist $title")
-        val request = Request.Builder()
+        val req = Request.Builder()
             .url("https://lrclib.net/api/search?q=$q")
-            .header("User-Agent", "StatusifyAndroid/2.0 (https://github.com/KurepaBoss/Statusify)")
+            .header("User-Agent", "StatusifyAndroid/3.0")
             .build()
-
         return runCatching {
-            http.newCall(request).execute().use { resp ->
+            http.newCall(req).execute().use { resp ->
                 if (!resp.isSuccessful) return@use null
-                val body = resp.body?.string() ?: return@use null
-                val arr = JSONArray(body)
+                val arr = JSONArray(resp.body?.string() ?: return@use null)
                 for (i in 0 until arr.length()) {
                     val obj = arr.getJSONObject(i)
                     if (!obj.optString("syncedLyrics", "").isNullOrBlank()) return@use obj
@@ -224,9 +217,7 @@ class LrclibClient(
                 2 -> fracStr.toLong() * 10L
                 else -> fracStr.take(3).toLong()
             }
-            val totalMs = min * 60_000L + sec * 1_000L + msPart
-            val text = match.groupValues[4].trim()
-            lines.add(LyricLine(totalMs, text))
+            lines.add(LyricLine(min * 60_000L + sec * 1_000L + msPart, match.groupValues[4].trim()))
         }
         return lines.sortedBy { it.timeMs }
     }
