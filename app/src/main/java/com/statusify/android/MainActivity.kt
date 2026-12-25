@@ -1366,7 +1366,7 @@ private fun SettingsTab(
             Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
                     Text(if (isAr) "تحديثات التطبيق" else "App Updates", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = Color.White)
-                    Surface(shape = RoundedCornerShape(50), color = accent.copy(alpha = 0.22f)) {
+                    Surface(shape = RoundedCornerShape(50), color = MaterialTheme.colorScheme.primary.copy(alpha = 0.22f)) {
                         Text("v${UpdateChecker.CURRENT_VERSION}", color = Color.White, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp))
                     }
                 }
@@ -1393,7 +1393,7 @@ private fun SettingsTab(
                 if (updateMsg.isNotBlank()) {
                     Surface(
                         shape = RoundedCornerShape(10.dp),
-                        color = if (updateUrl.isNotBlank()) accent.copy(alpha = 0.20f) else Color(0xFF1D2B22),
+                        color = if (updateUrl.isNotBlank()) MaterialTheme.colorScheme.primary.copy(alpha = 0.20f) else Color(0xFF1D2B22),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Text(updateMsg, style = MaterialTheme.typography.bodySmall, color = Color.White, modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp))
