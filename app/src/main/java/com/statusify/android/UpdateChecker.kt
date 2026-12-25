@@ -11,36 +11,41 @@ data class UpdateCheckResult(
     val hasUpdate: Boolean,
     val latestVersion: String = "",
     val downloadUrl: String = "",
-    val message: String = ""
+    val message: String = "",
+    val isError: Boolean = false
 )
 
 object UpdateChecker {
-    const val CURRENT_VERSION = "4.3.5"
-    private const val REPO_LATEST_URL = "https://api.github.com/repos/Kazumasan7/StatusifyAndroid/releases/latest"
+    const val CURRENT_VERSION = "4.3.6"
+    private const val REPO_LATEST_API = "https://api.github.com/repos/Kazumasan7/StatusifyAndroid/releases/latest"
+    private const val REPO_LATEST_WEB = "https://github.com/Kazumasan7/StatusifyAndroid/releases/latest"
 
     private val http = OkHttpClient.Builder()
         .connectTimeout(8, TimeUnit.SECONDS)
         .readTimeout(8, TimeUnit.SECONDS)
         .build()
 
+    private val noRedirectHttp = http.newBuilder()
+        .followRedirects(false)
+        .followSslRedirects(false)
+        .build()
+
     suspend fun check(): UpdateCheckResult = withContext(Dispatchers.IO) {
-        runCatching {
+        val apiResult = runCatching {
             val req = Request.Builder()
-                .url(REPO_LATEST_URL)
+                .url(REPO_LATEST_API)
                 .header("Accept", "application/vnd.github+json")
                 .header("User-Agent", "StatusifyAndroid/$CURRENT_VERSION")
                 .build()
             http.newCall(req).execute().use { resp ->
                 if (!resp.isSuccessful) {
-                    return@use UpdateCheckResult(
-                        hasUpdate = false,
-                        message = if (resp.code == 404) "No public release found (private repo or no release published yet)."
-                        else "Update check failed (${resp.code})."
-                    )
+                    if (resp.code == 403 || resp.code == 429) return@use null
+                    val msg = if (resp.code == 404) "No public release found yet." else "Update check failed (${resp.code})."
+                    return@use UpdateCheckResult(false, message = msg, isError = true)
                 }
-                val json = JSONObject(resp.body?.string() ?: return@use UpdateCheckResult(false, message = "Empty response."))
+                val json = JSONObject(resp.body?.string() ?: return@use null)
                 val tag = json.optString("tag_name", "").removePrefix("v").trim()
-                val htmlUrl = json.optString("html_url", "")
+                val htmlUrl = json.optString("html_url", REPO_LATEST_WEB)
                 var apkUrl = htmlUrl
                 val assets = json.optJSONArray("assets")
                 if (assets != null) {
@@ -52,14 +57,41 @@ object UpdateChecker {
                         }
                     }
                 }
-                if (tag.isNotBlank() && isNewer(tag, CURRENT_VERSION)) {
-                    UpdateCheckResult(true, tag, apkUrl, "New version v$tag available!")
+                buildResult(tag, apkUrl)
+            }
+        }.getOrNull()
+
+        if (apiResult != null) return@withContext apiResult
+
+        // Fallback via GitHub web redirect (no API rate limit!)
+        runCatching {
+            val req = Request.Builder()
+                .url(REPO_LATEST_WEB)
+                .header("User-Agent", "StatusifyAndroid/$CURRENT_VERSION")
+                .build()
+            noRedirectHttp.newCall(req).execute().use { resp ->
+                val loc = resp.header("Location").orEmpty()
+                val marker = "/releases/tag/"
+                val idx = loc.indexOf(marker)
+                if (idx >= 0) {
+                    val rawTag = loc.substring(idx + marker.length).trim().trimEnd('/')
+                    val tag = rawTag.removePrefix("v")
+                    val apkUrl = "https://github.com/Kazumasan7/StatusifyAndroid/releases/download/$rawTag/Statusify.Android.apk"
+                    buildResult(tag, apkUrl)
                 } else {
-                    UpdateCheckResult(false, tag, htmlUrl, "You are on the latest version (v$CURRENT_VERSION).")
+                    UpdateCheckResult(false, message = "Could not check updates right now (rate limit).", isError = true)
                 }
             }
         }.getOrElse {
-            UpdateCheckResult(false, message = "Network error while checking updates.")
+            UpdateCheckResult(false, message = "Network error while checking updates.", isError = true)
+        }
+    }
+
+    private fun buildResult(tag: String, downloadUrl: String): UpdateCheckResult {
+        return if (tag.isNotBlank() && isNewer(tag, CURRENT_VERSION)) {
+            UpdateCheckResult(true, tag, downloadUrl, "New version v$tag available!")
+        } else {
+            UpdateCheckResult(false, tag, downloadUrl, "You are on the latest version (v$CURRENT_VERSION).")
         }
     }
 

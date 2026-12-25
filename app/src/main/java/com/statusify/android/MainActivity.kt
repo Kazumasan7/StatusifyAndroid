@@ -428,7 +428,7 @@ private fun NowPlayingTab(
         }
 
         Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-            Text("Statusify Android v4.3.2", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = Color.White)
+            Text("Statusify Android v${UpdateChecker.CURRENT_VERSION}", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = Color.White)
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
                 if (live.trackKey.isNotBlank()) {
                     IconButton(onClick = onSearchLyrics, modifier = Modifier.size(34.dp)) {
@@ -971,6 +971,7 @@ private fun SettingsTab(
     var overlayLocked by remember { mutableStateOf(store.overlayLocked) }
     var updateMsg by remember { mutableStateOf("") }
     var updateUrl by remember { mutableStateOf("") }
+    var updateIsError by remember { mutableStateOf(false) }
     var checkingUpdate by remember { mutableStateOf(false) }
     val uiScope = rememberCoroutineScope()
     var profileToDelete by remember { mutableStateOf<AppProfile?>(null) }
@@ -1406,6 +1407,7 @@ private fun SettingsTab(
                             val res = UpdateChecker.check()
                             checkingUpdate = false
                             updateMsg = res.message
+                            updateIsError = res.isError
                             updateUrl = if (res.hasUpdate) res.downloadUrl else ""
                         }
                     },
@@ -1420,7 +1422,7 @@ private fun SettingsTab(
                 if (updateMsg.isNotBlank()) {
                     Surface(
                         shape = RoundedCornerShape(10.dp),
-                        color = if (updateUrl.isNotBlank()) MaterialTheme.colorScheme.primary.copy(alpha = 0.20f) else Color(0xFF1D2B22),
+                        color = when { updateUrl.isNotBlank() -> MaterialTheme.colorScheme.primary.copy(alpha = 0.20f); updateIsError -> Color(0xFF3A1A1E); else -> Color(0xFF1D2B22) },
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Text(updateMsg, style = MaterialTheme.typography.bodySmall, color = Color.White, modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp))
