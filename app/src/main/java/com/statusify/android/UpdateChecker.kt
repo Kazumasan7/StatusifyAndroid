@@ -15,7 +15,7 @@ data class UpdateCheckResult(
 )
 
 object UpdateChecker {
-    const val CURRENT_VERSION = "4.3.0"
+    const val CURRENT_VERSION = "4.3.1"
     private const val REPO_LATEST_URL = "https://api.github.com/repos/Kazumasan7/StatusifyAndroid/releases/latest"
 
     private val http = OkHttpClient.Builder()

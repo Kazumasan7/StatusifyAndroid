@@ -7,6 +7,8 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
+import android.webkit.CookieManager
+import android.webkit.WebStorage
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -48,6 +50,8 @@ import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.VerticalAlignCenter
+import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Lyrics
 import androidx.compose.material.icons.rounded.MusicNote
@@ -109,6 +113,7 @@ import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
@@ -373,7 +378,7 @@ private fun NowPlayingTab(
         }
 
         Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-            Text("Statusify Android v4.3", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = Color.White)
+            Text("Statusify Android v4.3.1", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = Color.White)
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
                 if (live.trackKey.isNotBlank()) {
                     IconButton(onClick = onSearchLyrics, modifier = Modifier.size(34.dp)) {
@@ -531,7 +536,7 @@ private fun NowPlayingTab(
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             listOf(
                 "lyrics" to (if (isAr) "كلمات" else "Lyrics"),
-                "title_only" to (if (isAr) "العنوان فقط" else "Title Only"),
+                "title_only" to (if (isAr) "العنوان" else "Title"),
                 "hidden" to (if (isAr) "مخفي" else "Hidden")
             ).forEach { (key, label) ->
                 val selected = displayMode == key
@@ -891,6 +896,7 @@ private fun SettingsTab(
 ) {
     val ctx = LocalContext.current
     var token by remember { mutableStateOf(store.discordToken) }
+    var showToken by remember { mutableStateOf(false) }
     var appId by remember { mutableStateOf(store.applicationId) }
     var profiles by remember { mutableStateOf(store.getProfiles()) }
     var newProfileName by remember { mutableStateOf("") }
@@ -1018,7 +1024,7 @@ private fun SettingsTab(
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-            Text(if (isAr) "الإعدادات (v4.3)" else "Settings (v4.3)", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, color = Color.White)
+            Text(if (isAr) "الإعدادات (v4.3.1)" else "Settings (v4.3.1)", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, color = Color.White)
             OutlinedButton(onClick = onToggleLanguage) {
                 Text(if (isAr) "EN" else "العربية", color = Color.White)
             }
@@ -1189,9 +1195,41 @@ private fun SettingsTab(
         OutlinedTextField(
             value = token, onValueChange = { token = it; store.discordToken = it },
             label = { Text("Discord Token") },
-            visualTransformation = PasswordVisualTransformation(),
+            visualTransformation = if (showToken) VisualTransformation.None else PasswordVisualTransformation(),
+            trailingIcon = {
+                IconButton(onClick = { showToken = !showToken }) {
+                    Icon(
+                        if (showToken) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                        contentDescription = if (showToken) "Hide token" else "Show token",
+                        tint = Color(0xFFB4B4C2)
+                    )
+                }
+            },
             singleLine = true, modifier = Modifier.fillMaxWidth()
         )
+        if (token.isNotBlank()) {
+            OutlinedButton(
+                onClick = {
+                    token = ""
+                    showToken = false
+                    store.discordToken = ""
+                    runCatching {
+                        CookieManager.getInstance().removeAllCookies(null)
+                        CookieManager.getInstance().flush()
+                        WebStorage.getInstance().deleteAllData()
+                    }
+                    ctx.stopService(Intent(ctx, StatusifyService::class.java))
+                    Toast.makeText(
+                        ctx,
+                        if (isAr) "تم تسجيل الخروج ومسح جلسة الحساب" else "Logged out & cleared session",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                },
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(if (isAr) "تسجيل خروج / تبديل حساب ديسكورد" else "Logout / Switch Discord Account", color = Color(0xFFFF8A8A))
+            }
+        }
         Text(
             if (isAr) "تنبيه: استخدام التوكن الشخصي مخالف لشروط ديسكورد (ToS)."
             else "Warning: Using a user token violates Discord's ToS. Use at your own risk.",
