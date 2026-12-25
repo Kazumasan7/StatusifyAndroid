@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <!-- Outer vinyl disc -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeWidth="2.0"
+        android:pathData="M12,3 A9,9 0 1,0 12,21 A9,9 0 1,0 12,3 Z" />
+    <!-- Subtle inner groove ring -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeWidth="1.0"
+        android:strokeAlpha="0.6"
+        android:pathData="M12,6 A6,6 0 1,0 12,18 A6,6 0 1,0 12,6 Z" />
+    <!-- Center play triangle -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M10.4,9.2 L15.4,12 L10.4,14.8 Z" />
+</vector>

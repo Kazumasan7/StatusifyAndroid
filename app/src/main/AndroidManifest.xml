@@ -53,7 +53,7 @@
         <service
             android:name=".StatusifyTileService"
             android:label="Statusify"
-            android:icon="@mipmap/ic_launcher_foreground"
+            android:icon="@drawable/ic_tile_vinyl"
             android:exported="true"
             android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
             <intent-filter>

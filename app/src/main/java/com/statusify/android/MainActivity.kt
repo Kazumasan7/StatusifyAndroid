@@ -144,7 +144,7 @@ class MainActivity : ComponentActivity() {
             val live by StatusifyService.status.collectAsState()
             var themeMode by remember { mutableStateOf(store.themeMode) }
             val targetAccent = when (themeMode) {
-                "crimson" -> Color(0xFFD62845)
+                "crimson" -> Color(0xFFD61C2A)
                 "spotify" -> Color(0xFF1DB954)
                 "amoled" -> Color(0xFFE53945)
                 else -> Color(live.accentColorInt)
@@ -164,9 +164,13 @@ class MainActivity : ComponentActivity() {
                     colorScheme = darkColorScheme(
                         primary = readableAccent,
                         secondary = readableAccent,
-                        background = if (themeMode == "amoled") Color.Black else Color(0xFF09090C),
-                        surface = Color(0xFF14141A),
-                        surfaceVariant = Color(0xFF1E1E27),
+                        background = when (themeMode) {
+                            "amoled" -> Color.Black
+                            "crimson" -> Color(0xFF0D0406)
+                            else -> Color(0xFF09090C)
+                        },
+                        surface = if (themeMode == "crimson") Color(0xFF190A0D) else Color(0xFF14141A),
+                        surfaceVariant = if (themeMode == "crimson") Color(0xFF261216) else Color(0xFF1E1E27),
                         onPrimary = Color.White,
                         onBackground = Color.White,
                         onSurface = Color.White,

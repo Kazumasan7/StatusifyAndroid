@@ -52,7 +52,7 @@ data class LiveStatus(
     val lyricsSource: String = "",
     val rawLrc: String = "",
     val coverBitmap: Bitmap? = null,
-    val accentColorInt: Int = Color.rgb(168, 28, 48),
+    val accentColorInt: Int = Color.rgb(214, 28, 42),
     val hasCoverArt: Boolean = false,
     val rateLimitedCount: Int = 0,
     val sleepEndMs: Long = 0L,
