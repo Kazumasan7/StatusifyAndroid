@@ -1075,7 +1075,7 @@ private fun SettingsTab(
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-            Text(if (isAr) "الإعدادات (v4.3.2)" else "Settings (v4.3.2)", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, color = Color.White)
+            Text(if (isAr) "الإعدادات (v${UpdateChecker.CURRENT_VERSION})" else "Settings (v${UpdateChecker.CURRENT_VERSION})", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, color = Color.White)
             OutlinedButton(onClick = onToggleLanguage) {
                 Text(if (isAr) "EN" else "العربية", color = Color.White)
             }
@@ -1089,7 +1089,7 @@ private fun SettingsTab(
             )
         }
 
-        ToggleRow(if (isAr) "فقاعة كلمات عائمة (Overlay)" else "Floating Lyrics Overlay", overlayOn) { enabled ->
+        ToggleRow(if (isAr) "فقاعة كلمات عائمة (Overlay)" else "Floating Lyrics Overlay", overlayOn, subtitle = if (isAr) "يعرض السطر الحالي فوق التطبيقات والألعاب." else "Shows the current lyric line floating over other apps.") { enabled ->
             if (enabled) {
                 if (!Settings.canDrawOverlays(ctx)) {
                     ctx.startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:${ctx.packageName}")))
@@ -1122,27 +1122,39 @@ private fun SettingsTab(
         }
 
         ExpandableSection(if (isAr) "المظهر والثيم" else "Theme & Feel", initiallyExpanded = true) {
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                listOf(
-                    "dynamic" to (if (isAr) "ديناميكي" else "Dynamic"),
-                    "crimson" to (if (isAr) "أحمر" else "Crimson"),
-                    "spotify" to "Spotify",
-                    "amoled" to "AMOLED"
-                ).forEach { (key, label) ->
-                    val sel = themeMode == key
-                    if (sel) {
-                        Button(onClick = { onThemeChange(key) }, modifier = Modifier.weight(1f)) {
-                            Text(label, color = Color.White, style = MaterialTheme.typography.labelSmall, maxLines = 1)
-                        }
-                    } else {
-                        OutlinedButton(onClick = { onThemeChange(key) }, modifier = Modifier.weight(1f)) {
-                            Text(label, color = Color(0xFFB4B4C2), style = MaterialTheme.typography.labelSmall, maxLines = 1)
+            val themeRows = listOf(
+                listOf("dynamic" to (if (isAr) "ديناميكي" else "Dynamic"), "crimson" to (if (isAr) "أحمر قرمزي" else "Crimson")),
+                listOf("spotify" to "Spotify", "amoled" to "AMOLED")
+            )
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                themeRows.forEach { rowItems ->
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        rowItems.forEach { (key, label) ->
+                            val sel = themeMode == key
+                            if (sel) {
+                                Button(onClick = { onThemeChange(key) }, modifier = Modifier.weight(1f)) {
+                                    Text(label, color = Color.White, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                                }
+                            } else {
+                                OutlinedButton(onClick = { onThemeChange(key) }, modifier = Modifier.weight(1f)) {
+                                    Text(label, color = Color(0xFFB4B4C2), maxLines = 1)
+                                }
+                            }
                         }
                     }
                 }
             }
+            Text(
+                if (isAr) "ديناميكي يأخذ لون الغلاف تلقائياً • أحمر قرمزي يطابق أيقونة الفينيل."
+                else "Dynamic matches album art • Crimson matches the vinyl icon.",
+                style = MaterialTheme.typography.bodySmall, color = Color(0xFF9E9EB0)
+            )
             var hapticsOn by remember { mutableStateOf(store.hapticsEnabled) }
-            ToggleRow(if (isAr) "اهتزاز لمسي خفيف (Haptics)" else "Subtle haptic feedback", hapticsOn) {
+            ToggleRow(
+                if (isAr) "اهتزاز لمسي خفيف (Haptics)" else "Subtle haptic feedback",
+                hapticsOn,
+                subtitle = if (isAr) "اهتزاز بسيط عند الضغط على أزرار التحكم." else "Light vibration on playback control taps."
+            ) {
                 hapticsOn = it; store.hapticsEnabled = it
             }
         }
@@ -1287,51 +1299,66 @@ private fun SettingsTab(
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error
         )
 
-        HorizontalDivider()
-        Text(if (isAr) "التوقيت والمزامنة" else "Timing & Sync", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = Color.White)
-
-        OffsetRow(
-            label = (if (isAr) "الأوفست العام: " else "Global offset: ") + "$globalOffset ms",
-            onMinus = { globalOffset = (globalOffset - 250L).coerceAtLeast(-5000L); store.offsetMs = globalOffset },
-            onPlus = { globalOffset = (globalOffset + 250L).coerceAtMost(5000L); store.offsetMs = globalOffset },
-            onReset = { globalOffset = 0L; store.offsetMs = 0L },
-            isAr = isAr
-        )
-
-        Text((if (isAr) "التقديم التلقائي (Pre-send lead): " else "Pre-send lead: ") + "$leadMs ms", color = Color(0xFFE8E8F0))
-        Slider(
-            value = leadMs.toFloat(),
-            onValueChange = { leadMs = (it.toLong() / 50L) * 50L; store.preSendLeadMs = leadMs },
-            valueRange = 0f..2000f
-        )
-
-        if (live.trackKey.isNotBlank()) {
+        ExpandableSection(if (isAr) "التوقيت والمزامنة" else "Timing & Sync", initiallyExpanded = false) {
+            Text(
+                if (isAr) "القيمة السالبة (-) تقدّم الكلمات المتأخرة، والموجبة (+) تؤخّر الكلمات السريعة."
+                else "Negative (-) speeds up late lyrics; positive (+) delays early lyrics.",
+                style = MaterialTheme.typography.bodySmall, color = Color(0xFF9E9EB0)
+            )
             OffsetRow(
-                label = (if (isAr) "أوفست هذه الأغنية: " else "This song offset: ") + "$currentSongOffset ms",
-                onMinus = { store.setSongOffset(live.trackKey, currentSongOffset - 250L); songOffsetTrigger++ },
-                onPlus = { store.setSongOffset(live.trackKey, currentSongOffset + 250L); songOffsetTrigger++ },
-                onReset = { store.setSongOffset(live.trackKey, 0L); songOffsetTrigger++ },
+                label = (if (isAr) "الأوفست العام: " else "Global offset: ") + "$globalOffset ms",
+                onMinus = { globalOffset = (globalOffset - 250L).coerceAtLeast(-5000L); store.offsetMs = globalOffset },
+                onPlus = { globalOffset = (globalOffset + 250L).coerceAtMost(5000L); store.offsetMs = globalOffset },
+                onReset = { globalOffset = 0L; store.offsetMs = 0L },
                 isAr = isAr
             )
+
+            Text((if (isAr) "التقديم التلقائي (Pre-send lead): " else "Pre-send lead: ") + "$leadMs ms", color = Color(0xFFE8E8F0))
+            Text(
+                if (isAr) "يرسل السطر لديسكورد أبكر قليلاً لتعويض تأخير الإنترنت."
+                else "Sends each line slightly early to compensate for Discord latency.",
+                style = MaterialTheme.typography.bodySmall, color = Color(0xFF9E9EB0)
+            )
+            Slider(
+                value = leadMs.toFloat(),
+                onValueChange = { leadMs = (it.toLong() / 50L) * 50L; store.preSendLeadMs = leadMs },
+                valueRange = 0f..2000f
+            )
+
+            if (live.trackKey.isNotBlank()) {
+                OffsetRow(
+                    label = (if (isAr) "أوفست هذه الأغنية: " else "This song offset: ") + "$currentSongOffset ms",
+                    onMinus = { store.setSongOffset(live.trackKey, currentSongOffset - 250L); songOffsetTrigger++ },
+                    onPlus = { store.setSongOffset(live.trackKey, currentSongOffset + 250L); songOffsetTrigger++ },
+                    onReset = { store.setSongOffset(live.trackKey, 0L); songOffsetTrigger++ },
+                    isAr = isAr
+                )
+            }
         }
 
-        HorizontalDivider()
-        Text(if (isAr) "المصادر والفلاتر" else "Sources & Filters", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = Color.White)
-        ToggleRow("Spotify", spotify) { spotify = it; store.enableSpotify = it }
-        ToggleRow(if (isAr) "YouTube Music (مع المعدّل Morphe / RVX)" else "YouTube Music (incl. Morphe / RVX)", ytMusic) { ytMusic = it; store.enableYoutubeMusic = it }
-        ToggleRow(if (isAr) "جميع تطبيقات الموسيقى الأخرى (SoundCloud / Apple / Anghami...)" else "All other music apps (SoundCloud / Apple / Anghami...)", allApps) { allApps = it; store.enableAllApps = it }
-        ToggleRow(if (isAr) "صورة غلاف الأغنية" else "Album Cover Art", enableArt) { enableArt = it; store.enableAlbumArt = it }
-        ToggleRow(if (isAr) "زر Listen on Spotify / YT Music" else "Show Listen button on Discord", enableBtn) { enableBtn = it; store.enableListenButton = it }
-        ToggleRow(if (isAr) "ترجمة / نطق تحت السطر الحالي" else "Romanization / Translation line", enableTr) { enableTr = it; store.enableTranslation = it }
-        ToggleRow(if (isAr) "إخفاء الإعلانات تلقائياً" else "Hide ads automatically", hideAds) { hideAds = it; store.hideAds = it }
-        ToggleRow(if (isAr) "إخفاء الكلمات النابية الإنجليزية" else "Hide English swear words", hideSwears) { hideSwears = it; store.hideSwearWords = it }
-        ToggleRow(if (isAr) "إظهار Paused عند التوقف" else "Show 'Paused' while paused", showPaused) { showPaused = it; store.showPausedStatus = it }
-        ToggleRow(if (isAr) "توقيت تقريبي للكلمات العادية (Plain)" else "Auto-time plain (unsynced) lyrics", autoEstPlain) { autoEstPlain = it; store.autoEstimatePlainLyrics = it }
-
-        OutlinedTextField(value = detailsTpl, onValueChange = { detailsTpl = it; store.detailsTemplate = it }, label = { Text("Line 1 template ({lyric} {title} {artist} {album})") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-        OutlinedTextField(value = stateTpl, onValueChange = { stateTpl = it; store.stateTemplate = it }, label = { Text("Line 2 template") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-        OutlinedTextField(value = instrumental, onValueChange = { instrumental = it; store.instrumentalText = it }, label = { Text(if (isAr) "نص الفاصل الموسيقي" else "Instrumental / fallback text") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-        OutlinedTextField(value = blacklist, onValueChange = { blacklist = it; store.blacklistRaw = it }, label = { Text(if (isAr) "قائمة الحظر (مفصولة بفاصلة)" else "Blacklist (comma or newline separated)") }, modifier = Modifier.fillMaxWidth())
+        ExpandableSection(if (isAr) "المصادر والفلاتر" else "Sources & Filters", initiallyExpanded = false) {
+            ToggleRow("Spotify", spotify, subtitle = if (isAr) "التقاط الأغاني من تطبيق Spotify الرسمي." else "Detect songs from the official Spotify app.") { spotify = it; store.enableSpotify = it }
+            ToggleRow(if (isAr) "YouTube Music (مع المعدّل Morphe / RVX)" else "YouTube Music (incl. Morphe / RVX)", ytMusic, subtitle = if (isAr) "يدعم النسخة الرسمية والمعدّلة." else "Supports official and patched YT Music builds.") { ytMusic = it; store.enableYoutubeMusic = it }
+            ToggleRow(if (isAr) "تطبيقات الموسيقى الأخرى" else "All other music apps", allApps, subtitle = if (isAr) "مثل SoundCloud وApple Music وAnghami وغيرها." else "SoundCloud, Apple Music, Anghami, etc.") { allApps = it; store.enableAllApps = it }
+            HorizontalDivider()
+            ToggleRow(if (isAr) "صورة غلاف الأغنية" else "Album Cover Art", enableArt, subtitle = if (isAr) "إظهار الغلاف ببطاقة ديسكورد (iTunes / Deezer / المضمّن)." else "Show cover art on Discord (iTunes / Deezer / embedded).") { enableArt = it; store.enableAlbumArt = it }
+            ToggleRow(if (isAr) "زر Listen on Spotify / YT Music" else "Show Listen button on Discord", enableBtn, subtitle = if (isAr) "يضيف زر رابط مباشر للأغنية ببطاقة ديسكورد." else "Adds a clickable track link button to your Discord card.") { enableBtn = it; store.enableListenButton = it }
+            ToggleRow(if (isAr) "ترجمة / نطق تحت السطر الحالي" else "Romanization / Translation line", enableTr, subtitle = if (isAr) "يعرض نطق/ترجمة مساعدة للكلمات غير الإنجليزية." else "Shows a helper pronunciation or translation line.") { enableTr = it; store.enableTranslation = it }
+            ToggleRow(if (isAr) "إخفاء الإعلانات تلقائياً" else "Hide ads automatically", hideAds, subtitle = if (isAr) "يوقف تحديث الحالة أثناء الإعلانات." else "Pauses Discord updates during audio ads.") { hideAds = it; store.hideAds = it }
+            ToggleRow(if (isAr) "إخفاء الكلمات النابية الإنجليزية" else "Hide English swear words", hideSwears, subtitle = if (isAr) "يستبدل الكلمات النابية بنجوم ***." else "Masks English profanity with asterisks.") { hideSwears = it; store.hideSwearWords = it }
+            ToggleRow(if (isAr) "إظهار Paused عند التوقف" else "Show 'Paused' while paused", showPaused, subtitle = if (isAr) "يعرض الحالة كموقوفة مؤقتاً بدل إخفائها." else "Keeps a paused indicator instead of clearing status.") { showPaused = it; store.showPausedStatus = it }
+            ToggleRow(if (isAr) "توقيت تقريبي للكلمات العادية (Plain)" else "Auto-time plain (unsynced) lyrics", autoEstPlain, subtitle = if (isAr) "يوزع الكلمات غير المتزامنة بالتساوي على مدة الأغنية." else "Spreads unsynced lyrics evenly across track duration.") { autoEstPlain = it; store.autoEstimatePlainLyrics = it }
+            HorizontalDivider()
+            Text(
+                if (isAr) "المتغيرات المتاحة: {lyric} • {title} • {artist} • {album}"
+                else "Available variables: {lyric} • {title} • {artist} • {album}",
+                style = MaterialTheme.typography.bodySmall, color = Color(0xFF9E9EB0)
+            )
+            OutlinedTextField(value = detailsTpl, onValueChange = { detailsTpl = it; store.detailsTemplate = it }, label = { Text(if (isAr) "قالب السطر الأول" else "Line 1 template") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+            OutlinedTextField(value = stateTpl, onValueChange = { stateTpl = it; store.stateTemplate = it }, label = { Text(if (isAr) "قالب السطر الثاني" else "Line 2 template") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+            OutlinedTextField(value = instrumental, onValueChange = { instrumental = it; store.instrumentalText = it }, label = { Text(if (isAr) "نص الفاصل الموسيقي" else "Instrumental / fallback text") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+            OutlinedTextField(value = blacklist, onValueChange = { blacklist = it; store.blacklistRaw = it }, label = { Text(if (isAr) "قائمة الحظر (مفصولة بفاصلة)" else "Blacklist (comma or newline separated)") }, modifier = Modifier.fillMaxWidth())
+        }
 
         Card(
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -1423,9 +1450,14 @@ private fun OffsetRow(label: String, onMinus: () -> Unit, onPlus: () -> Unit, on
 }
 
 @Composable
-private fun ToggleRow(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
-    Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-        Text(label, color = Color(0xFFE8E8F0), modifier = Modifier.weight(1f))
+private fun ToggleRow(label: String, checked: Boolean, subtitle: String = "", onChange: (Boolean) -> Unit) {
+    Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(label, color = Color(0xFFE8E8F0))
+            if (subtitle.isNotBlank()) {
+                Text(subtitle, style = MaterialTheme.typography.bodySmall, color = Color(0xFF9E9EB0))
+            }
+        }
         Switch(checked = checked, onCheckedChange = onChange)
     }
 }
