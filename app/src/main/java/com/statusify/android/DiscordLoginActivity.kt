@@ -11,6 +11,7 @@ import android.view.Gravity
 import android.view.ViewGroup
 import android.webkit.CookieManager
 import android.webkit.WebResourceRequest
+import android.webkit.WebStorage
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.Button
@@ -20,6 +21,7 @@ import android.widget.TextView
 class DiscordLoginActivity : Activity() {
     companion object {
         const val EXTRA_TOKEN = "discord_token"
+        const val EXTRA_FORCE_FRESH = "force_fresh"
     }
 
     private var webView: WebView? = null
@@ -67,6 +69,17 @@ class DiscordLoginActivity : Activity() {
                     handler.postDelayed(this, 1000L)
                 }
             }
+        }
+    }
+
+    private fun wipeWebViewData(wv: WebView?) {
+        runCatching {
+            CookieManager.getInstance().removeAllCookies(null)
+            CookieManager.getInstance().flush()
+            WebStorage.getInstance().deleteAllData()
+            wv?.clearCache(true)
+            wv?.clearFormData()
+            wv?.clearHistory()
         }
     }
 
@@ -136,7 +149,7 @@ class DiscordLoginActivity : Activity() {
                 override fun onPageFinished(view: WebView?, url: String?) {
                     super.onPageFinished(view, url)
                     handler.removeCallbacks(tokenPoller)
-                    handler.postDelayed(tokenPoller, 600L)
+                    handler.postDelayed(tokenPoller, 700L)
                 }
             }
         }
@@ -146,19 +159,17 @@ class DiscordLoginActivity : Activity() {
         setContentView(root)
 
         webView = wv
+        // Always start fresh so switching Discord accounts works properly
+        wipeWebViewData(wv)
         wv.loadUrl("https://discord.com/login")
-        handler.postDelayed(tokenPoller, 1200L)
+        handler.postDelayed(tokenPoller, 1500L)
     }
 
     private fun completeWithToken(token: String) {
         if (finished) return
         finished = true
         handler.removeCallbacksAndMessages(null)
-        runCatching {
-            CookieManager.getInstance().removeAllCookies(null)
-            CookieManager.getInstance().flush()
-            webView?.clearCache(true)
-        }
+        wipeWebViewData(webView)
         val data = Intent().putExtra(EXTRA_TOKEN, token)
         setResult(RESULT_OK, data)
         finish()

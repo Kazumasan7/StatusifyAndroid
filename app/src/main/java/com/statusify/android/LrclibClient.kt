@@ -195,7 +195,7 @@ class LrclibClient(
                         syncedLyrics = synced,
                         instrumental = inst
                     )
-                }
+                }.sortedByDescending { it.syncedLyrics.isNotBlank() }
             }
         }.getOrDefault(emptyList())
     }

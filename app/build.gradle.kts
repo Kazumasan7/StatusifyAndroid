@@ -21,8 +21,8 @@ android {
         applicationId = "com.statusify.android"
         minSdk = 26
         targetSdk = 35
-        versionCode = 9
-        versionName = "4.3.1"
+        versionCode = 10
+        versionName = "4.3.2"
     }
 
     if (hasReleaseSigning) {

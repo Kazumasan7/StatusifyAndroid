@@ -91,6 +91,10 @@ class SettingsStore(context: Context) {
         get() = prefs.getString("theme_mode", "dynamic").orEmpty()
         set(value) = prefs.edit().putString("theme_mode", value).apply()
 
+    var autoEstimatePlainLyrics: Boolean
+        get() = prefs.getBoolean("auto_estimate_plain", true)
+        set(value) = prefs.edit().putBoolean("auto_estimate_plain", value).apply()
+
     var hapticsEnabled: Boolean
         get() = prefs.getBoolean("haptics_enabled", true)
         set(value) = prefs.edit().putBoolean("haptics_enabled", value).apply()

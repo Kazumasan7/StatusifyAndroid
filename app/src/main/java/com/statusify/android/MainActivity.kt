@@ -378,7 +378,7 @@ private fun NowPlayingTab(
         }
 
         Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-            Text("Statusify Android v4.3.1", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = Color.White)
+            Text("Statusify Android v4.3.2", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = Color.White)
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
                 if (live.trackKey.isNotBlank()) {
                     IconButton(onClick = onSearchLyrics, modifier = Modifier.size(34.dp)) {
@@ -907,6 +907,7 @@ private fun SettingsTab(
     var enableArt by remember { mutableStateOf(store.enableAlbumArt) }
     var enableBtn by remember { mutableStateOf(store.enableListenButton) }
     var enableTr by remember { mutableStateOf(store.enableTranslation) }
+    var autoEstPlain by remember { mutableStateOf(store.autoEstimatePlainLyrics) }
     var hideAds by remember { mutableStateOf(store.hideAds) }
     var hideSwears by remember { mutableStateOf(store.hideSwearWords) }
     var showPaused by remember { mutableStateOf(store.showPausedStatus) }
@@ -1024,7 +1025,7 @@ private fun SettingsTab(
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-            Text(if (isAr) "الإعدادات (v4.3.1)" else "Settings (v4.3.1)", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, color = Color.White)
+            Text(if (isAr) "الإعدادات (v4.3.2)" else "Settings (v4.3.2)", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, color = Color.White)
             OutlinedButton(onClick = onToggleLanguage) {
                 Text(if (isAr) "EN" else "العربية", color = Color.White)
             }
@@ -1275,6 +1276,7 @@ private fun SettingsTab(
         ToggleRow(if (isAr) "إخفاء الإعلانات تلقائياً" else "Hide ads automatically", hideAds) { hideAds = it; store.hideAds = it }
         ToggleRow(if (isAr) "إخفاء الكلمات النابية الإنجليزية" else "Hide English swear words", hideSwears) { hideSwears = it; store.hideSwearWords = it }
         ToggleRow(if (isAr) "إظهار Paused عند التوقف" else "Show 'Paused' while paused", showPaused) { showPaused = it; store.showPausedStatus = it }
+        ToggleRow(if (isAr) "توقيت تقريبي للكلمات العادية (Plain)" else "Auto-time plain (unsynced) lyrics", autoEstPlain) { autoEstPlain = it; store.autoEstimatePlainLyrics = it }
 
         OutlinedTextField(value = detailsTpl, onValueChange = { detailsTpl = it; store.detailsTemplate = it }, label = { Text("Line 1 template ({lyric} {title} {artist} {album})") }, singleLine = true, modifier = Modifier.fillMaxWidth())
         OutlinedTextField(value = stateTpl, onValueChange = { stateTpl = it; store.stateTemplate = it }, label = { Text("Line 2 template") }, singleLine = true, modifier = Modifier.fillMaxWidth())
@@ -1379,7 +1381,20 @@ private fun LyricsSearchDialog(
                 else LazyColumn(modifier = Modifier.height(220.dp)) {
                     items(results) { item ->
                         TextButton(onClick = { onSelect(item) }, modifier = Modifier.fillMaxWidth()) {
-                            Text("${item.trackName} — ${item.artistName} (${item.durationSec}s)")
+                            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                val badgeTxt = when {
+                                    item.syncedLyrics.isNotBlank() -> "Synced"
+                                    item.instrumental -> "Inst"
+                                    else -> "Plain"
+                                }
+                                val badgeColor = when {
+                                    item.syncedLyrics.isNotBlank() -> Color(0xFF3BA55D)
+                                    item.instrumental -> Color(0xFFFAA61A)
+                                    else -> Color(0xFF80848E)
+                                }
+                                Text(badgeTxt, color = badgeColor, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
+                                Text("${item.trackName} — ${item.artistName} (${item.durationSec}s)", maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                            }
                         }
                     }
                 }

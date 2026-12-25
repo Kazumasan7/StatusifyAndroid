@@ -421,9 +421,25 @@ class StatusifyService : Service() {
             val totalOffset = store.offsetMs + store.getSongOffset(trackKey)
             val effectivePositionMs = (rawPosition - totalOffset + store.preSendLeadMs).coerceAtLeast(0L)
             val activeIdx = resolveLyricIndex(currentLyrics, effectivePositionMs)
+            val estimatedPlainIdx = if (
+                activeIdx < 0 &&
+                !currentLyrics.instrumental &&
+                currentLyrics.synced.isEmpty() &&
+                currentLyrics.plainLines.isNotEmpty() &&
+                durationMs > 0L &&
+                store.autoEstimatePlainLyrics
+            ) {
+                val introMs = 4_000L.coerceAtMost(durationMs / 10L)
+                val usableMs = (durationMs - introMs * 2L).coerceAtLeast(1_000L)
+                val ratio = ((effectivePositionMs - introMs).toFloat() / usableMs.toFloat()).coerceIn(0f, 0.999f)
+                (ratio * currentLyrics.plainLines.size).toInt().coerceIn(0, currentLyrics.plainLines.size - 1)
+            } else {
+                -1
+            }
             val resolvedText = when {
                 currentLyrics.instrumental -> store.instrumentalText
                 activeIdx >= 0 -> currentLyrics.synced[activeIdx].text.ifBlank { store.instrumentalText }
+                estimatedPlainIdx >= 0 -> currentLyrics.plainLines[estimatedPlainIdx].ifBlank { store.instrumentalText }
                 else -> store.instrumentalText
             }
 
